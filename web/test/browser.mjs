@@ -185,6 +185,10 @@ const groups = {
     await field('fontSize', '32'); await has('title', 'fontSize', 32);
     await p.press('[data-k=fontWeight]'); await p.button('Normal', '.menu'); await has('title', 'fontWeight', 400);
     await p.press('[data-k=textAlign-center]'); await has('title', 'textAlign', 'center');
+    // fonts
+    await p.js("S.select(['title'])"); const wide = await p.js("return doc().resById.get('title').w");
+    await p.press('#props [data-k=font]'); await p.button('Playfair Display', '.menu'); await has('title', 'font', 'Playfair Display'); assert.notEqual(await p.js("return doc().resById.get('title').w"), wide);
+    await p.until("[...document.fonts].filter(f => /Playfair/.test(f.family) && f.status === 'loaded').length === 4"); await p.shot('fonts');
     // effects
     await p.js("S.select(['box'])"); await p.press('#props [data-k=shadow]'); await p.button('Media', '.menu'); await p.until("doc().tree.byId.get('box').shadow.includes(', ')");
     await field('shadow-1', '12'); await has('box', 'shadow', '0 1 3 0 #0f172a14, 0 12 24 -6 #0f172a29');

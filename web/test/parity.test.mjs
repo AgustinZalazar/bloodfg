@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { ROOT } from '../../server/src/server.mjs';
 import { EngineHost, loadWasmEngine } from '../../server/src/engine.mjs';
 import { DesignRenderer, findBrowser } from '../../server/src/render.mjs';
+import { FONTS, embed } from '../js/fonts.js';
 import { decode } from '../../server/test/png.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bloodfg-parity-')), web = path.join(ROOT, 'web');
@@ -18,31 +19,39 @@ const keep = process.env.PARITY_OUT; // a folder to look at the pictures
 test.after(async () => { await renderer.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }); });
 
 const W = 700, H = 500;
-/** Draws the children of a 700x500 frame both ways and returns the share of pixels that clearly differ. */
-async function compare(name, nodes, tokens = {}) {
+/**
+ * Draws the children of a 700x500 frame both ways and returns the share of pixels that clearly differ.
+ * `drift`: rows that the text of a page may be off, because browsers round the ascent of a font there.
+ */
+async function compare(name, nodes, tokens = {}, drift = 0) {
   const engine = new EngineHost(create);
   const ops = [...Object.entries(tokens).map(([k, value]) => ({ op: 'token_set', name: k, value })), { op: 'create', node: { id: 'root', type: 'frame', w: W, h: H, fill: '#f4f1ea' } },
     ...nodes.map(n => ({ op: 'create', node: { parent: 'root', ...n } }))];
   const r = engine.call({ cmd: 'apply', ops });
   assert.ok(r.ok, r.error?.message);
   const doc = engine.call({ cmd: 'doc' }), res = engine.call({ cmd: 'resolve' }), html = path.join(dir, `${name}.html`), shot = path.join(dir, `${name}.png`);
-  fs.writeFileSync(html, engine.call({ cmd: 'export_html', id: 'root' }).html);
+  fs.writeFileSync(html, await embed(engine.call({ cmd: 'export_html', id: 'root' }).html, async f => fs.readFileSync(path.join(web, f)).toString('base64')));
   const [[canvas]] = await Promise.all([renderer.render(doc.nodes, res.nodes, 'root'), new Promise((ok, bad) => execFile(findBrowser(), [
-    '--headless=new', '--no-first-run', '--hide-scrollbars', '--force-device-scale-factor=2', `--user-data-dir=${path.join(dir, `profile-${name}`)}`, `--window-size=${W},${H}`, `--screenshot=${shot}`, pathToFileURL(html).href,
+    '--headless=new', '--no-first-run', '--hide-scrollbars', '--disable-lcd-text', '--force-device-scale-factor=2', `--user-data-dir=${path.join(dir, `profile-${name}`)}`, `--window-size=${W},${H}`, `--screenshot=${shot}`, pathToFileURL(html).href,
   ], { timeout: 30_000 }, e => (e && !fs.existsSync(shot) ? bad(e) : ok())))]);
   const a = decode(canvas.png), b = decode(fs.readFileSync(shot).toString('base64'));
   assert.deepEqual([a.w, a.h, canvas.scale], [W * 2, H * 2, 2]);
   if (keep) { fs.mkdirSync(keep, { recursive: true }); fs.writeFileSync(path.join(keep, `${name}-canvas.png`), Buffer.from(canvas.png, 'base64')); fs.copyFileSync(shot, path.join(keep, `${name}-html.png`)); }
   let off = 0;
   for (let y = 0; y < a.h; y++) for (let x = 0; x < a.w; x++) {
-    const p = a.px(x, y), q = b.px(x, y);
-    if (Math.max(Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1]), Math.abs(p[2] - q[2])) > 48) off++;
+    const p = a.px(x, y);
+    let least = 255;
+    for (let d = -drift; d <= drift && least > 48; d++) {
+      const q = b.px(x, Math.min(b.h - 1, Math.max(0, y + d)));
+      least = Math.min(least, Math.max(Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1]), Math.abs(p[2] - q[2])));
+    }
+    if (least > 48) off++;
   }
   return off / (a.w * a.h);
 }
 const skip = !findBrowser() && 'no Chrome or Edge here';
-const same = (name, nodes, tokens, most = 0.001) => test(`canvas and HTML look the same: ${name}`, { skip }, async () => {
-  const off = await compare(name, nodes, tokens);
+const same = (name, nodes, tokens, most = 0.001, drift = 0) => test(`canvas and HTML look the same: ${name}`, { skip }, async () => {
+  const off = await compare(name, nodes, tokens, drift);
   assert.ok(off <= most, `${(off * 100).toFixed(3)}% of the pixels differ`);
 });
 
@@ -64,3 +73,33 @@ same('shadows', [
   { id: 'clip', type: 'frame', x: 260, y: 220, w: 160, h: 120, radius: 20, fill: '#ddeeff' }, { type: 'rect', parent: 'clip', x: 30, y: 30, w: 100, h: 70, fill: '#ffffff', shadow: '0 10 40 10 #000000aa' },
   { type: 'rect', x: 480, y: 220, w: 160, h: 100, radius: 8, fill: '#ffffff80', opacity: 0.6, shadow: '20 20 10 0 #000000' }, { type: 'rect', x: 40, y: 400, w: 600, h: 20, radius: 10, fill: '#ffffff', shadow: '0 30 30 -10 #00000099' },
 ]);
+
+const SAMPLE = 'Office fjord -> != 12:30 Ñandú “Łódź” café';
+same('fonts', FONTS.flatMap(({ name }, i) => [
+  { type: 'text', x: 20, y: 12 + i * 60, text: `${name}: ${SAMPLE}`, font: name, fontSize: 20 }, { type: 'text', x: 20, y: 40 + i * 60, text: SAMPLE, font: name, fontSize: 14, fontWeight: 700, sizeW: 'fixed', w: 640, textAlign: 'right' },
+]), {}, 0.002, 1);
+
+test('every character of every font is as wide in the engine as in the browser', { skip }, async () => {
+  const engine = new EngineHost(create), texts = [];
+  for (const { name, latin, ext } of FONTS) {
+    const all = [...`${latin},${ext}`.matchAll(/U\+(\w+)(?:-(\w+))?/g)].flatMap(([, a, b = a]) => Array.from({ length: parseInt(b, 16) - parseInt(a, 16) + 1 }, (_, i) => String.fromCodePoint(parseInt(a, 16) + i)))
+      .filter(c => !/[\s\p{M}\p{C}]/u.test(c));
+    assert.ok(all.length > 300 && all.includes('ñ') && all.includes('ł') && all.includes('€'), name);
+    for (const weight of [400, 700]) for (let i = 0; i < all.length; i += 12) texts.push({ font: name, weight, text: all.slice(i, i + 12).join('') });
+    texts.push({ font: name, weight: 400, text: 'a Ж → ✓' });
+  }
+  const ids = [];
+  for (let i = 0; i < texts.length; i += 400) {
+    const r = engine.call({ cmd: 'apply', ops: texts.slice(i, i + 400).map(t => ({ op: 'create', node: { type: 'text', text: t.text, font: t.font, fontWeight: t.weight, fontSize: 40 } })) });
+    assert.ok(r.ok, r.error?.message); ids.push(...r.ids);
+  }
+  const res = engine.call({ cmd: 'resolve' }).nodes, width = new Map(res.map(n => [n.id, n.w]));
+  await renderer.render(engine.call({ cmd: 'doc' }).nodes, res); // loads the fonts
+  const real = await (await renderer.page).evaluate(`(async () => {
+    const { stack } = await import('/js/fonts.js'), x = document.createElement('canvas').getContext('2d');
+    x.fontKerning = 'none'; x.textRendering = 'optimizeSpeed';
+    return ${JSON.stringify(texts)}.map(t => { x.font = t.weight + ' 40px ' + stack(t.font); return x.measureText(t.text).width; });
+  })()`);
+  const wrong = texts.map((t, i) => ({ ...t, engine: width.get(ids[i]), browser: real[i] })).filter(t => t.text !== 'a Ж → ✓' && Math.abs(t.engine - t.browser) > 0.05);
+  assert.deepEqual(wrong.slice(0, 5), [], `${wrong.length} of ${texts.length} differ`);
+});

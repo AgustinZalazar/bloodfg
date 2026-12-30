@@ -59,6 +59,8 @@ pub struct Node {
     /// Kept in the tidy form of paint.blood.
     pub gradient: str = ""
     pub shadow: str = ""
+    /// Only for texts: a name of fonts.blood, or empty for Arial.
+    pub font: str = ""
 }
 
 pub fn Kind.text(k: Kind) -> str {
@@ -104,7 +106,7 @@ pub fn Node.new(id: str, kind: Kind) -> Node {
     n
 }
 
-pub fn Node.bytes(n: Node) -> u64 { n.id.len() + n.name.len() + n.text.len() + n.icon.len() + n.gradient.len() + n.shadow.len() }
+pub fn Node.bytes(n: Node) -> u64 { n.id.len() + n.name.len() + n.text.len() + n.icon.len() + n.gradient.len() + n.shadow.len() + n.font.len() }
 
 pub fn valid_name(s: str, max: u64) -> bool {
     let b: [u8] = s
@@ -245,12 +247,18 @@ pub fn Node.set_field(mut n: Node, key: str, v: std.json.DocNode) -> bool fails 
         }
         "gradient" => { n.gradient = tidy_gradient(get_text(key, v)?)? }
         "shadow" => { n.shadow = tidy_shadow(get_text(key, v)?)? }
+        "font" => {
+            n.font = get_text(key, v)?
+            if n.font != "" && bundled(n.font).is_none() {
+                fail fault("bad_value", "`font`: there is no font \"${cut(n.font)}\"; use one of: $FONT_NAMES, or \"\" for Arial")
+            }
+        }
         _ => { return false }
     }
     true
 }
 
-pub const FIELDS: str = "name, x, y, w, h, sizeW, sizeH, fill, stroke, strokeW, radius, opacity, visible, clip, layout, gap, padX, padY, align, justify, text, fontSize, fontWeight, lineHeight, textAlign, icon, gradient, shadow"
+pub const FIELDS: str = "name, x, y, w, h, sizeW, sizeH, fill, stroke, strokeW, radius, opacity, visible, clip, layout, gap, padX, padY, align, justify, text, fontSize, fontWeight, lineHeight, textAlign, icon, gradient, shadow, font"
 
 /// A number as JSON: integers without a fraction, everything else shortest round-trip.
 pub fn put_num(mut o: std.bytes.Bytes, x: f64) {
@@ -334,5 +342,6 @@ pub fn Node.put(n: Node, parent: str, mut o: std.bytes.Bytes) {
     put_str(mut o, "icon", n.icon)
     put_str(mut o, "gradient", n.gradient)
     put_str(mut o, "shadow", n.shadow)
+    put_str(mut o, "font", n.font)
     o.push_byte('}')
 }

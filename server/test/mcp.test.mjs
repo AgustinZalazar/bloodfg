@@ -8,7 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { client, here, serve } from './helpers.mjs';
 import { inspect } from '../src/inspect.mjs';
-import { tidyGradient, tidyShadow } from '../src/visual.mjs';
+import { findFont, tidy, tidyGradient, tidyShadow } from '../src/visual.mjs';
 import { findIcon, ICON_NAMES } from '../src/icons.mjs';
 
 const wasm = path.resolve(here, '../../engine/dist/engine.wasm');
@@ -77,6 +77,13 @@ test('CSS is translated to the short forms', () => {
   for (const [a, b] of Object.entries(g)) assert.equal(tidyGradient(a), b, a);
   const s = { '0 4px 12px rgba(15,23,42,0.1)': '0 4 12 #0f172a1a', '0 1px 2px 0 #0003, 0px 8px 24px -6px $shade': '0 1 2 0 #00000033, 0 8 24 -6 $shade', '#000 1px 2px': '1 2 0 #000000', none: '' };
   for (const [a, b] of Object.entries(s)) assert.equal(tidyShadow(a), b, a);
+});
+
+test('fonts: any name becomes one of the set', () => {
+  const f = { inter: 'Inter', '"DM Sans", sans-serif': 'DM Sans', Arial: '', 'Helvetica Neue': '', Georgia: 'Lora', Poppins: 'DM Sans', 'Fira Code': 'JetBrains Mono', 'Source Serif 4': 'Lora', 'Open Sans': 'Inter', 'Work Sans': 'Inter', 'Bodoni Moda': 'Playfair Display', Whatever: 'Inter', serif: 'Lora', 'sans-serif': '' };
+  for (const [a, b] of Object.entries(f)) assert.equal(findFont(a), b, a);
+  const changed = new Map(), node = { font: 'georgia', icon: 'x' };
+  assert.deepEqual([tidy(node, changed).font, [...changed], node.font], ['Lora', [['georgia', 'Lora']], 'georgia']);
 });
 
 test('inspect: overlaps count, a label on its background does not', () => {

@@ -3,9 +3,9 @@ import { state, doc, readOnly } from './store.js';
 import { rectToScreen, rulerStep, union, HANDLES } from './geometry.js';
 import { topmost } from './tree.js';
 import { drawIcon, drawShadows, linear, reach } from './paint.js';
+import { load, stack } from './fonts.js';
 
 export const RULER = 20;
-const FONT = 'Arial, Helvetica, sans-serif';
 
 export class Renderer {
   constructor(canvas) {
@@ -71,10 +71,14 @@ export class Renderer {
     return c;
   }
 
+  /** Waits for the fonts of a document; the editor does not, it paints again when they come. */
+  ready(d) { return Promise.all([...new Set(d.res.map(n => n.font))].map(load)); }
+
   nodes(d, view) {
     const { ctx } = this, z = state.viewport.z, memo = new Map();
     let active = NONE, font = '';
-    ctx.fontKerning = 'none';
+    // One glyph after another, as the engine measures: no kerning and no ligatures.
+    ctx.fontKerning = 'none'; ctx.textRendering = 'optimizeSpeed';
     ctx.textBaseline = 'alphabetic';
     for (const n of d.res) {
       const p = state.preview.get(n.id), r = this.rect(n), far = reach(n);
@@ -97,8 +101,11 @@ export class Renderer {
       if (n.type === 'text') {
         if (!fill || state.editing === n.id || !n.lines) continue;
         ctx.fillStyle = fill;
-        const f = `${n.fontWeight >= 600 ? 700 : 400} ${n.fontSize}px ${FONT}`;
-        if (f !== font) ctx.font = font = f;
+        const f = `${n.fontWeight >= 600 ? 700 : 400} ${n.fontSize}px ${stack(n.font)}`;
+        if (f !== font) {
+          ctx.font = font = f;
+          if (load(n.font) !== true) load(n.font).then(() => this.paint());
+        }
         const dx = p?.dx || 0, dy = p?.dy || 0, tiny = n.fontSize * z < 2.5;
         if (tiny) ctx.globalAlpha *= 0.4;
         for (const l of n.lines) {

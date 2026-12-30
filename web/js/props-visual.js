@@ -1,7 +1,8 @@
-// Controls of the visual fields: gradients, shadows and icons. props.js builds the panel and lends its helpers.
+// Controls of the visual fields: fonts, gradients, shadows and icons. props.js builds the panel and lends its helpers.
 import { el, menu, popover, closePopover } from './dom.js';
 import { doc } from './store.js';
 import { picker, swatch } from './picker.js';
+import { FONTS } from './fonts.js';
 import { ICON_PATHS } from './icons.js';
 
 /** The sections for the current selection; `p` are the helpers of props.js. */
@@ -87,6 +88,20 @@ function gradientField(p, f) {
       },
     },
   });
+}
+
+/** The font of the texts. */
+export function fontField(p, f) {
+  const get = () => p.shared(n => n.font, f);
+  const b = el('button', { type: 'button', class: 'select', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-k': 'font', onclick: () =>
+    menu(b, [{ name: '' }, ...FONTS].map(({ name }) => ({ label: name || 'Arial', checked: get() === name, run: () => p.set({ font: name }, 'Fuente', f) }))) });
+  p.updates.push(() => {
+    const v = get();
+    b.textContent = v === p.MIXED ? 'Varias' : v || 'Arial';
+    b.setAttribute('aria-label', `Fuente: ${b.textContent}`);
+    b.disabled = p.locked();
+  });
+  return el('div', { class: 'field row' }, el('span', { class: 'label' }, 'Fuente'), b);
 }
 
 const SHADOWS = [['Sin efecto', ''], ['Suave', '0 1 3 0 #0f172a1f'], ['Media', '0 1 3 0 #0f172a14, 0 8 24 -6 #0f172a29'], ['Alta', '0 24 60 -12 #0f172a52']];

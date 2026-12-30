@@ -5,7 +5,7 @@ import { isAuto, inAuto, freezeLayoutOps } from './tree.js';
 import { round2 } from './geometry.js';
 import { el, icon, menu, TYPE, plural } from './dom.js';
 import { picker, swatch } from './picker.js';
-import { visualSections } from './props-visual.js';
+import { fontField, visualSections } from './props-visual.js';
 
 const MIXED = Symbol('mixed');
 let host, updates = [], shape = null, uid = 0;
@@ -106,6 +106,7 @@ function nodePanel(list) {
       pair(
         plain('fontSize', 'Cuerpo', { min: 1, f: isText }),
         plain('lineHeight', 'Interlínea', { min: 0.1, step: 0.1, f: isText })),
+      fontField({ shared, set, locked, updates, MIXED }, isText),
       weight(isText),
       choice({ k: 'textAlign', label: 'Alinear', f: isText, options: [{ v: 'left', label: 'Izq.', title: 'Izquierda' }, { v: 'center', label: 'Centro' }, { v: 'right', label: 'Der.', title: 'Derecha' }] })),
     section('Color',

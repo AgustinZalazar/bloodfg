@@ -183,6 +183,7 @@ priv fn check_node(t: Tree, n: Node, parent: u32, set_w: bool, set_h: bool) fail
         fail fault("bad_value", "`layout` is only for frames; this node is a ${n.kind.text()}")
     }
     if n.kind == Kind.Icon && n.icon == "" { fail fault("bad_value", "an icon needs `icon`, its name in the set: {\"type\":\"icon\",\"icon\":\"search\"}") }
+    if n.kind != Kind.Text && n.font != "" { fail fault("bad_value", "`font` is only for texts, and it is not inherited: set it on each text node") }
     if n.kind != Kind.Icon && n.icon != "" { fail fault("bad_value", "`icon` is only for nodes of type icon; this one is a ${n.kind.text()}. Put an icon node inside a frame") }
     if set_w { check_size(t, n, parent, "sizeW", n.size_w)? }
     if set_h { check_size(t, n, parent, "sizeH", n.size_h)? }

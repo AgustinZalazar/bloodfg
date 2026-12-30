@@ -1,6 +1,7 @@
 // Export a frame: preview without permissions, copy and download.
 import { state, doc, cmd, notify, fail, pathOf } from './store.js';
 import { el } from './dom.js';
+import { embed, readFont } from './fonts.js';
 
 /** Frame to export: the selected one, the one that holds the selection, or the only one there is. */
 export function exportable() {
@@ -19,11 +20,13 @@ export async function openExport() {
   const node = doc().tree.byId.get(id), size = doc().resById.get(id);
   const r = await cmd({ cmd: 'export_html', target: state.view, id });
   if (!r.ok) return fail(r.error);
+  const bare = r.html;
+  try { r.html = await embed(bare, readFont); } catch { notify('No se pudieron incluir las fuentes: se verá en Arial.'); }
 
   const frame = el('iframe', { sandbox: '', title: `Vista previa de ${node.name}` });
   frame.srcdoc = r.html;
   frame.width = Math.ceil(size?.w ?? 800); frame.height = Math.ceil(size?.h ?? 600);
-  const code = el('pre', { tabindex: 0, 'aria-label': 'Código HTML' }, r.html);
+  const code = el('pre', { tabindex: 0, 'aria-label': 'Código HTML' }, r.html.replace(/(base64,)[\w+/=]+/g, '$1…'));
   code.hidden = true;
   const tab = (label, on) => el('button', { type: 'button', 'aria-pressed': String(on), onclick() {
     const preview = this === tabs[0];

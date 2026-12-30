@@ -149,6 +149,8 @@ priv fn put_rule(t: Tree, all: Vec<Box>, i: u64, mut css: std.bytes.Bytes) {
     if n.kind == Kind.Text {
         if paint == "" { css.push_str("color:transparent;") } else { css.push_str("color:$paint;") }
         px(mut css, "font-size", n.font_size)
+        // Ligatures would change the widths that the layout was made with.
+        if n.font != "" { css.push_str("font-family:'${n.font}',Arial,Helvetica,sans-serif;font-variant-ligatures:none;") }
         css.push_str("font-weight:${num(n.font_weight)};line-height:${num(n.line_height)};")
         if n.text_align != Align.Start { css.push_str("text-align:${text_align_name(n.text_align)};") }
         css.push_str(if b.size_w == Size.Hug { "white-space:pre;" } else { "white-space:pre-wrap;overflow-wrap:anywhere;" })

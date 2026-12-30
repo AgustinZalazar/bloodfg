@@ -291,4 +291,5 @@ priv fn put_lines(n: Node, b: Box, mut o: std.bytes.Bytes) {
     o.push_byte(']')
     put_f64(mut o, "fontSize", n.font_size)
     put_f64(mut o, "fontWeight", n.font_weight)
+    if n.font != "" { put_str(mut o, "font", n.font) }
 }

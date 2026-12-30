@@ -5,7 +5,7 @@ HOW THE DOCUMENT WORKS
 - Nodes: frame (a container, the only type with children), rect, ellipse, text, icon. Coordinates are in pixels, y grows downwards, x and y are relative to the parent.
 - A frame with layout "row" or "col" is an auto-layout (like CSS flex): it places its children by itself using gap, padX, padY, align (cross axis) and justify (main axis). The x and y of its children are ignored.
 - sizeW and sizeH: "fixed" uses w or h; "hug" shrinks to the content (auto-layout frames and text); "fill" takes the free space (only inside an auto-layout parent).
-- Text has a real measured size. By default it hugs. For a paragraph that must wrap, use sizeW "fill" (or "fixed" with w) and leave sizeH "hug". The font is always Arial/Helvetica.
+- Text has a real measured size. By default it hugs. For a paragraph that must wrap, use sizeW "fill" (or "fixed" with w) and leave sizeH "hug".
 - The background of a new frame is white. Set fill "" on frames that only group other nodes.
 - Colors are "#rrggbb", "#rrggbbaa", "" (none) or "$token".
 - There are no images. Suggest an image with a plain rect or frame.
@@ -41,6 +41,12 @@ WHAT GOOD LOOKS LIKE
 
 ICONS
 An icon is one node: {"type":"icon","name":"Search icon","parent":"search-field","icon":"search","w":20,"h":20,"fill":"$muted"}. The names are listed in the "icon" field of create_nodes. Sizes: 16 to 20 beside text, 20 to 24 in navigation and buttons, 28 to 40 alone in a tile. Give the icons of one group the same size and strokeW (2, or 1.5 for a finer look). Use them where they help to recognize something: navigation, inputs, actions, categories, states; not on every line. Never use emoji or letters as icons, and never build an icon out of shapes when the set has it.
+
+FONTS
+- Set font on every text (it is not inherited). One font for the whole design, or two at most: one with character for titles and big numbers, a quiet one for the rest. Choose it for the subject, not by habit.
+- Inter: neutral, dense interfaces. DM Sans: friendly, consumer apps. Space Grotesk: technical, products and startups. Bricolage Grotesque: expressive titles, culture, food. Fraunces: warm serif titles, craft, hospitality. Playfair Display: elegant high-contrast titles from 28px up, fashion, editorial. Lora: serif for reading. JetBrains Mono: code, data, small technical labels.
+- Pairs that work: Fraunces + DM Sans, Playfair Display + Inter, Bricolage Grotesque + DM Sans, Space Grotesk + Inter, Lora + Inter, Space Grotesk + JetBrains Mono for labels.
+- Only regular and bold exist (600 and up is bold).
 
 DEPTH
 - shadow separates what floats from what is part of the page: a card "0 1 3 0 #0f172a14, 0 8 24 -6 #0f172a1f", a menu or dialog "0 24 60 -12 #0f172a40". Tint it with the darkest color of the palette, never pure black, and keep its alpha between 0a and 40. A frame with clip cuts the shadows of its children at its edge, so leave padding around them or set clip false.

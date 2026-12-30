@@ -1,10 +1,14 @@
-// Text measurement and line breaking with the advance widths of Arial (tables in widths.blood).
+// Text measurement and line breaking with the advance widths of Arial (tables in widths.blood) and
+// of the bundled fonts (fonts.blood).
 namespace bloodfg
 
 /// Arial's ascent and descent, in em. The baseline sits where a browser puts it: the font box
 /// centered in the line box.
 const ASCENT: f64 = 0.905273
 const DESCENT: f64 = 0.211914
+
+/// One of Arial's units in the units of the bundled fonts (256000 per em).
+const ARIAL_STEP: u64 = 125
 
 /// A break only happens past this excess, so rounding never wraps a text that fits exactly.
 const SLACK: f64 = 0.01
@@ -28,12 +32,23 @@ priv fn advance(c: u32, bold: bool) -> u64 {
     if c >= 0x2E80 { 2048 } else { 1139 }
 }
 
+/// The face of a text. Its `unit` is the one its widths are in, whoever draws each character.
+priv fn face_of(n: Node) -> Face {
+    bundled(n.font) ?? Face { at: std.u64.MAX, step: 1, unit: 2048.0, ascent: ASCENT, descent: DESCENT }
+}
+
+priv fn measure(f: Face, c: u32, bold: bool) -> u64 {
+    if f.at == std.u64.MAX { return advance(c, bold) }
+    f.width(c, bold) ?? advance(c, bold) * ARIAL_STEP
+}
+
 /// Splits a text into lines. `max` is the width to wrap at; `.None` breaks only at newlines.
 /// Words break at spaces; a word wider than the box breaks between characters.
 pub fn break_lines(n: Node, max: Option<f64>) -> Vec<Line> {
     let out: Vec<Line> = []
     let bold = n.font_weight >= 600.0
-    let scale = n.font_size / 2048.0
+    let face = face_of(n)
+    let scale = n.font_size / face.unit
     // Work in font units: integers cannot accumulate rounding error.
     let limit: u64 = match max { .Some(w) => ((w + SLACK) / scale).to_u64(), .None => std.u64.MAX }
     let s = n.text
@@ -65,7 +80,7 @@ pub fn break_lines(n: Node, max: Option<f64>) -> Vec<Line> {
             at = next
             continue
         }
-        let adv = if c == '\t' { advance(32, bold) } else { advance(c, bold) }
+        let adv = measure(face, if c == '\t' { 32 } else { c }, bold)
         if gap {
             // Spaces at the end of a line hang outside it.
             width += adv
@@ -124,5 +139,6 @@ pub fn widest(lines: Vec<Line>) -> f64 {
 /// Baseline of the first line, from the top of the text.
 pub fn first_baseline(n: Node) -> f64 {
     let box = n.font_size * n.line_height
-    (box - (ASCENT + DESCENT) * n.font_size) / 2.0 + ASCENT * n.font_size
+    let face = face_of(n)
+    (box - (face.ascent + face.descent) * n.font_size) / 2.0 + face.ascent * n.font_size
 }

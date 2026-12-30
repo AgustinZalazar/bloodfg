@@ -1,6 +1,7 @@
 // AIs know CSS better than this document's short forms, so what they write in CSS is translated
 // instead of refused. The engine still validates the result.
 import { findIcon } from './icons.mjs';
+import { FONTS } from '../../web/js/fonts-data.js';
 
 const hex2 = (/** @type {number} */ v) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, '0');
 /** @param {string} s */
@@ -38,9 +39,28 @@ export function tidyShadow(s) {
   }).join(', ');
 }
 
+export const FONT_NAMES = FONTS.map(f => f.name);
+/** Well-known fonts that are not in the set, and the closest one that is. @type {[RegExp, string][]} */
+const CLOSEST = [
+  [/^(arial.*|helvetica.*|liberation sans|sans-serif|system-ui|segoe ui|-apple-system|)$/, ''],
+  [/mono|code|courier|consolas|menlo/, 'JetBrains Mono'],
+  [/playfair|didot|bodoni|cormorant|dm serif|abril|cinzel/, 'Playfair Display'],
+  [/fraunces|recoleta|cooper|young serif|instrument serif/, 'Fraunces'],
+  [/lora|georgia|garamond|merriweather|times|crimson|baskerville|source serif|libre|^serif$|slab|serif$/, 'Lora'],
+  [/bricolage|syne|archivo|clash|cabinet/, 'Bricolage Grotesque'],
+  [/space|sora|unbounded|orbitron|lexend/, 'Space Grotesk'],
+  [/dm sans|poppins|nunito|jakarta|outfit|manrope|montserrat|figtree|quicksand|raleway|circular/, 'DM Sans'],
+];
+/** @param {string} s a name or a CSS list of them */
+export function findFont(s) {
+  const first = s.split(',')[0].replace(/["']/g, '').trim(), low = first.toLowerCase().replace(/(?<!sans)-serif$/, ' serif');
+  const same = FONT_NAMES.find(n => n.toLowerCase() === low);
+  return same ?? CLOSEST.find(([r]) => r.test(low.replace(/^(open|noto|source|work|ibm plex|fira|pt) sans.*/, 'inter')))?.[1] ?? 'Inter';
+}
+
 /**
  * @param {any} n a node or the changes of one; not modified
- * @param {Map<string, string>} [changed] collects the icon names that were not in the set
+ * @param {Map<string, string>} [changed] collects the icon and font names that were not in the set
  */
 export function tidy(n, changed) {
   if (!n || typeof n !== 'object') return n;
@@ -50,6 +70,10 @@ export function tidy(n, changed) {
   if (typeof n.icon === 'string' && n.icon) {
     out.icon = findIcon(n.icon);
     if (out.icon !== n.icon) changed?.set(n.icon, out.icon);
+  }
+  if (typeof n.font === 'string' && n.font) {
+    out.font = findFont(n.font);
+    if (out.font.toLowerCase() !== n.font.toLowerCase()) changed?.set(n.font, out.font || 'Arial');
   }
   return out;
 }

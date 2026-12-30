@@ -31,7 +31,7 @@ test('defaults of each type', () => {
   assert.deepEqual(frame, {
     id: 'n1', type: 'frame', name: 'frame', parent: '', x: 0, y: 0, w: 100, h: 100, sizeW: 'fixed', sizeH: 'fixed',
     fill: '#ffffff', stroke: '', strokeW: 1, radius: 0, opacity: 1, visible: true, clip: true, layout: 'none', gap: 0,
-    padX: 0, padY: 0, align: 'start', justify: 'start', text: '', fontSize: 16, fontWeight: 400, lineHeight: 1.4, textAlign: 'left', icon: '', gradient: '', shadow: '',
+    padX: 0, padY: 0, align: 'start', justify: 'start', text: '', fontSize: 16, fontWeight: 400, lineHeight: 1.4, textAlign: 'left', icon: '', gradient: '', shadow: '', font: '',
   });
   assert.deepEqual([shape.fill, shape.clip, text.fill, text.w, text.h, text.sizeW, text.sizeH], ['#d9d9d9', false, '#111111', 0, 0, 'hug', 'hug']);
 });
@@ -76,6 +76,22 @@ test('gradients and shadows', () => {
   const { file } = ok(e.call({ cmd: 'save' })), again = engine();
   ok(again.call({ cmd: 'load', file })); assert.equal(state(again), state(e));
   assert.equal(field('gradient', ''), ''); assert.equal(field('shadow', ' '), ''); assert.equal('shadow' in boxes(e).f || 'gradient' in boxes(e).f, false);
+});
+
+test('fonts: own widths and baseline, Arial for what they lack', () => {
+  const e = engine(), t = (id, o) => create({ type: 'text', id, fontSize: 100, lineHeight: 1, ...o });
+  ok(apply(e, [t('a', { text: 'AA' }), t('i', { text: 'AA', font: 'Inter' }), t('b', { text: 'AA', font: 'Inter', fontWeight: 700 }), t('m', { text: 'iW→', font: 'JetBrains Mono' }), t('k', { text: 'A漢', font: 'Lora' }),
+    t('w', { text: 'iii iii', font: 'JetBrains Mono', sizeW: 'fixed', w: 180.001 })]));
+  const b = boxes(e), near = (x, y) => assert.ok(Math.abs(x - y) < 0.01, `${x} is not ${y}`);
+  near(b.a.w, 2 * 1366 / 20.48); near(b.i.w, 2 * 1413 / 20.48); near(b.b.w, 2 * 1529 / 20.48); near(b.k.w, 62.6 + 100); near(b.m.w, 60 + 60 + 100);
+  assert.deepEqual(b.w.lines.map(l => l.text), ['iii', 'iii']);
+  near(b.i.lines[0].y, (100 - 120.9961) / 2 + 96.875);
+  assert.equal(b.i.font, 'Inter'); assert.equal('font' in b.a, false);
+  const { html } = ok(e.call({ cmd: 'export_html', id: 'i' }));
+  assert.ok(html.includes("font-family:'Inter',Arial,Helvetica,sans-serif;font-variant-ligatures:none;"), html);
+  assert.match(bad(apply(e, [{ op: 'update', id: 'a', set: { font: "x';}" } }]), 'bad_value'), /Space Grotesk/);
+  bad(apply(e, [create({ type: 'rect', font: 'Inter' })]), 'bad_value');
+  ok(apply(e, [{ op: 'update', id: 'i', set: { font: '' } }])); near(boxes(e).i.w, b.a.w);
 });
 
 test('a file saved before the newer fields still opens', () => {
@@ -395,7 +411,7 @@ function randomOp(next, ids, frames, tokens) {
   switch (next(10)) {
     case 0: case 1: case 2: case 3: {
       const type = pick(['frame', 'frame', 'rect', 'ellipse', 'text', 'icon']);
-      return { op: 'create', ...at, node: { type, parent: parent(), x: next(400) - 100, w: next(300), h: next(300) + 0.25, visible: next(8) > 0, ...(type === 'frame' ? { layout: pick(['none', 'row', 'col']), gap: next(20), justify: pick(['start', 'center', 'end', 'between']) } : {}), ...(type === 'text' ? { text: 'word '.repeat(next(30)) } : {}), ...(type === 'icon' ? { icon: pick(['x', 'house', 'nope']) } : {}), ...(next(4) ? {} : { fill: paint() }) } };
+      return { op: 'create', ...at, node: { type, parent: parent(), x: next(400) - 100, w: next(300), h: next(300) + 0.25, visible: next(8) > 0, ...(type === 'frame' ? { layout: pick(['none', 'row', 'col']), gap: next(20), justify: pick(['start', 'center', 'end', 'between']) } : {}), ...(type === 'text' ? { text: 'word '.repeat(next(30)) } : {}), ...(type === 'text' && next(2) ? { font: pick(['Inter', 'Lora', 'JetBrains Mono', 'Nope']) } : {}), ...(type === 'icon' ? { icon: pick(['x', 'house', 'nope']) } : {}), ...(next(4) ? {} : { fill: paint() }) } };
     }
     case 4: case 5: return { op: 'update', id: pick(ids), set: pick([{ x: next(100) }, { layout: pick(['none', 'row', 'col']) }, { sizeW: pick(['fill', 'hug', 'fixed']) }, { sizeH: pick(['fill', 'hug', 'fixed']), h: next(90) }, { name: `n${next(9)}`, stroke: paint() }, { gradient: next(3) ? `${next(360)} ${paint()} ${paint()}@${next(120)}` : '' }, { shadow: next(3) ? `0 ${next(20)} ${next(40)} ${paint()}` : '' }]) };
     case 6: case 7: return { op: 'move', id: pick(ids), parent: parent(), ...at };

@@ -22,6 +22,8 @@ cd engine && sh ../scripts/blood.sh test    # solo las pruebas de Blood
 | `tree.blood` | Árbol; cada cambio devuelve su inverso, y con eso funcionan deshacer, rehacer y la reversión de un `apply` fallido |
 | `ops.blood` | Operaciones de `apply` y carga de archivos |
 | `text.blood`, `widths.blood` | Medición y corte de texto con los anchos de Arial (tabla generada) |
+| `fonts.blood`, `icons.blood` | Fuentes e iconos incluidos (generados por `scripts/make-fonts.mjs` y `scripts/make-icons.mjs`) |
+| `paint.blood` | Degradados y sombras |
 | `layout.blood` | Auto-layout y árbol resuelto |
 | `html.blood` | Exportación a HTML |
 | `engine.blood` | Comandos, historial, borradores y ABI |
