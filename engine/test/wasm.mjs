@@ -32,7 +32,7 @@ test('defaults of each type', () => {
   assert.deepEqual(frame, {
     id: 'n1', type: 'frame', name: 'frame', parent: '', x: 0, y: 0, w: 100, h: 100, sizeW: 'fixed', sizeH: 'fixed',
     fill: '#ffffff', stroke: '', strokeW: 1, radius: 0, opacity: 1, visible: true, clip: true, layout: 'none', gap: 0,
-    padX: 0, padY: 0, align: 'start', justify: 'start', text: '', fontSize: 16, fontWeight: 400, lineHeight: 1.4, textAlign: 'left', icon: '', gradient: '', shadow: '', font: '', image: '', fit: 'cover', component: '', variant: '', source: '', overrides: '',
+    padX: 0, padY: 0, align: 'start', justify: 'start', text: '', fontSize: 16, fontWeight: 400, lineHeight: 1.4, textAlign: 'left', icon: '', gradient: '', shadow: '', font: '', image: '', fit: 'cover', motion: '', component: '', variant: '', source: '', overrides: '',
   });
   assert.deepEqual([shape.fill, shape.clip, text.fill, text.w, text.h, text.sizeW, text.sizeH], ['#d9d9d9', false, '#111111', 0, 0, 'hug', 'hug']);
 });
@@ -54,6 +54,29 @@ test('icons', () => {
   ok(apply(e, Object.keys(ICON_PATHS).map((icon) => create({ type: 'icon', icon }))));
   const { file } = ok(e.call({ cmd: 'save' })), again = engine();
   ok(again.call({ cmd: 'load', file })); assert.equal(state(again), state(e));
+});
+
+test('motion', () => {
+  const e = engine(), field = (v, code) => { const r = apply(e, [{ op: 'update', id: 'f', set: { motion: v } }]); if (code) return bad(r, code); ok(r); return doc(e).nodes[0].motion; };
+  ok(apply(e, [create({ type: 'frame', id: 'f', name: 'F' }), create({ type: 'text', id: 't', parent: 'f', text: 'x', motion: 'load count 1200ms' })]));
+  assert.equal(field('  click  go  prices left 400ms ,hover state [State=on hover,Size=big]out 150ms'), 'click go prices left 400ms, hover state [State=on hover, Size=big] 150ms out');
+  for (const same of ['click open menu fade 200ms in-out +50ms', 'click close', 'click back 300ms', 'click state [A=b] one 350ms spring', 'click next track, view up +80ms', 'loop left 20000ms linear', 'press shrink', 'click show panel fade', '']) assert.equal(field(same), same);
+  assert.equal(field(' '), '');
+  for (const wrong of ['go', 'click', 'click fly', 'tap go a', 'click go', 'click go a/b', 'click go a sideways', 'click go a 400', 'click go a 1ms 2ms', 'click go a -1ms', 'click go a 999999ms', 'hover state', 'hover state on', 'hover state []', 'hover state [on]', 'hover state [A=b', 'hover state [[A=b]]', 'hover state [A=b] one', ',', 'load fade,', 'load up left', Array(9).fill('load fade').join(), 'load fade ' + 'x'.repeat(3000), '</style><script>', 'click go a\u0000'])
+    assert.match(field(wrong, 'bad_value'), /motion|variant/i, wrong);
+  bad(apply(e, [{ op: 'update', id: 'f', set: { motion: 3 } }]), 'bad_value');
+  // An instance follows it, and keeps its own when it changes to another variant.
+  ok(apply(e, [{ op: 'component', id: 'f' }, { op: 'update', id: 'f', set: { motion: 'hover state [E=b] 150ms' } }, { op: 'variants', ids: ['f'], name: 'F', values: ['E=a'] }, { op: 'variant_new', from: 'f', id: 'g', variant: 'E=b' },
+    { op: 'update', id: 'g', set: { motion: '' } }, { op: 'instance', component: 'f', id: 'one' }, { op: 'instance', component: 'f', id: 'two', set: { motion: 'click go one' } }]));
+  const motion = (id) => doc(e).nodes.find((n) => n.id === id).motion;
+  assert.deepEqual([motion('one'), motion('two')], ['hover state [E=b] 150ms', 'click go one']);
+  ok(apply(e, [{ op: 'swap', id: 'one', variant: 'E=b' }, { op: 'swap', id: 'two', variant: 'E=b' }]));
+  assert.deepEqual([motion('one'), motion('two')], ['', 'click go one']);
+  const { file } = ok(e.call({ cmd: 'save' })), again = engine();
+  ok(again.call({ cmd: 'load', file })); assert.equal(state(again), state(e));
+  // The classes of the page, in order.
+  const { html, ids } = ok(e.call({ cmd: 'export_html', id: 'one' }));
+  assert.equal(ids[0], 'one'); assert.equal(ids.length, (html.match(/class="n\d+"/g)).length);
 });
 
 test('gradients and shadows', () => {

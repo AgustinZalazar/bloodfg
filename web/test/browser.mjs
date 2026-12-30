@@ -272,6 +272,56 @@ const groups = {
     return [p, server];
   },
 
+  async team() {
+    const server = await testServer(), p = await openPage(server.url, 'team');
+    const ask = async text => { await p.press('#agent .composer textarea'); await p.type(text); await p.key('Enter'); };
+    const states = () => p.js("return [...document.querySelectorAll('.member .dim')].map(x => x.textContent)");
+    await ask('reparte cinco pantallas'); await p.until("document.querySelectorAll('.member').length === 6", 'the agents show', 8000);
+    await p.until("[...document.querySelectorAll('.member .dim')].filter(x => x.textContent === 'Dibujando').length >= 3", 'several draw at once', 10_000); await p.shot('team-working');
+    assert.ok(await p.js("return document.querySelector('.review [data-k=accept]')?.disabled"), 'nothing to accept yet');
+    await p.until("document.querySelector('.log .done')?.textContent.includes('Repartido')", 'the main one ended', 10_000);
+    // The conversation of one of them.
+    await p.press('.member[data-agent=a2]'); await p.until("document.querySelector('.log .task .peek')?.textContent.includes('La carta')", 'what it was asked');
+    assert.match(await p.js("return document.querySelector('#agent textarea').placeholder"), /cambio a La carta/); await sleep(150); await p.shot('team-one');
+    await p.until("S.atWork(state.view) === 0", 'all ended', 15_000); assert.deepEqual(await states(), ['Listo', 'Listo', 'Listo', 'Listo', 'Listo', 'Con error']);
+    const draft = await p.js('return state.view'), n = await p.js('return doc().nodes.length');
+    await ask('agrega algo'); await p.until("doc().nodes.some(x => x.name === 'Extra' && x.parent === 'carta')", 'only its screen changes', 8000); await p.until("S.atWork(state.view) === 0");
+    assert.equal(await p.js('return doc().nodes.length'), n + 1); assert.equal(await p.js("return [...document.querySelectorAll('.log .user .body')].map(x => x.textContent).join()"), 'agrega algo');
+    // A layer of another screen offers the agent that made it.
+    await p.js("S.select(['reservas'])"); await p.button('Pedírselo a Reservas', '#agent'); assert.equal(await p.js("return document.querySelector('.member[aria-current=true]').dataset.agent"), 'a3');
+    // It is all there after loading the page again.
+    await p.send('Page.reload'); await sleep(500); await p.until('state.drafts.length'); await p.js('await S.setView(state.drafts[0].id)'); assert.equal(await p.js('return state.view'), draft);
+    await p.until("document.querySelectorAll('.member').length === 6"); await p.press('.member[data-agent=a2]'); await p.until("document.querySelectorAll('.log .user, .log .task').length === 2", 'with its conversation'); await p.shot('team-back');
+    assert.deepEqual(await states(), ['Listo', 'Listo', 'Listo', 'Listo', 'Listo', 'Con error']);
+    await p.button('Aceptar', '#agent'); await p.until("state.view === 'main' && doc().tree.byId.has('contacto')", 'accepted'); assert.ok(await p.js("return document.querySelector('.team').hidden"));
+    // Stopping all of them.
+    await ask('reparte otra vez, lo mismo'); await p.until("state.view !== 'main'"); await p.until("state.talks.get(state.view)?.result === 'error'", 'the ids are taken: it is told');
+    await p.button('Descartar', '#agent').catch(() => {});
+    return [p, server];
+  },
+
+  async guides() {
+    const server = await testServer(), p = await openPage(server.url, 'guides');
+    const fill = async (sel, text) => { await p.press(sel); await p.js(`document.querySelector('${sel}').select()`); await p.type(text); };
+    await p.until("document.querySelector('.guides-open')"); await p.button('Reglas', '#agent'); await p.until("document.querySelector('dialog.guides[open]')"); await sleep(250); await p.shot('guides-empty');
+    await p.button('Regla', '.guide-tools'); await fill('.guide-field input', 'Tono'); await fill('.guide-text', 'Hablar de vos.'); await p.button('Guardar', '.guides');
+    await p.until("document.querySelectorAll('.guide-row').length === 1", 'saved');
+    // Leaving one keeps it; a skill comes from a file, with its name and when to use it.
+    await p.button('Skill', '.guide-tools'); await fill('.guide-field input', 'Tablas'); await fill('.guide-text', 'Filas de 40.');
+    await p.js(`const f = new File(['---\\nname: formularios\\ndescription: >\\n  Cuando hay\\n  campos\\n---\\n# Formularios\\n\\nVer [más](references/campos.md).'], 'SKILL.md'), t = new DataTransfer(); t.items.add(f);
+      document.querySelector('dialog.guides').dispatchEvent(new DragEvent('drop', { dataTransfer: t, bubbles: true, cancelable: true }))`);
+    await p.until("document.querySelectorAll('.guide-row').length === 3 && document.querySelector('.guide-field textarea')?.value === 'Cuando hay campos'", 'both'); assert.match(await p.js("return document.querySelector('.guide-foot .note').textContent"), /otros archivos/); await p.shot('guides');
+    // To all the projects, off, and out and back.
+    await p.button('Todos los proyectos', '.guides'); await p.until("document.querySelectorAll('.guide-list ul').length === 2", 'moved');
+    await p.js("document.querySelector('[aria-label=\"Usar «Tablas»\"]').click()"); await p.until("document.querySelector('.guides-open').textContent === 'Reglas · 2'", 'the count');
+    await p.button('Quitar', '.guides'); await p.until("document.querySelectorAll('.guide-row').length === 2"); await p.button('Deshacer', '.guides'); await p.until("document.querySelectorAll('.guide-row').length === 3");
+    await p.key('Escape'); await p.until("!document.querySelector('dialog')", 'closed');
+    await p.press('#agent .composer textarea'); await p.type('Añade un aviso'); await p.key('Enter'); await p.until("/CONOCE 2 reglas/.test(document.querySelector('.log').textContent)", 'the AI gets them', 8000);
+    const h = await openPage(server.home, 'guides-home', { home: true }); await h.until("state.projectsReady"); await h.press('#guides'); await h.until("document.querySelectorAll('.guide-row').length === 1", 'only the general ones'); await sleep(250); await h.shot('guides-home');
+    assert.deepEqual(h.problems, []); await h.close();
+    return [p, server];
+  },
+
   async parts() {
     const server = await testServer(), p = await openPage(server.url, 'parts');
     const pick = async (...ids) => { await p.js(`S.select(${JSON.stringify(ids)})`); await sleep(40); };

@@ -56,6 +56,7 @@ Node (every field is always present in output; all but `type` are optional on in
 | `font` | string | `""` = Arial. Only for texts, not inherited: `Inter`, `DM Sans`, `Space Grotesk`, `Bricolage Grotesque`, `Fraunces`, `Playfair Display`, `Lora` or `JetBrains Mono` (`web/fonts`, regular and bold) |
 | `image` | string | `""`. Only for frame, rect and ellipse: the id of a picture of the project (32 hex characters, see Images in section 4), painted over `fill` and under `gradient`. The engine does not check that it exists |
 | `fit` | `"cover" \| "contain"` | `cover`: how `image` fills the box, centered, as in CSS `background-size` |
+| `motion` | string | `""`. What the node does when the design is played, see Motion |
 | `component` | `"" \| "main" \| "set"` | `""`. Only for frames. `main`: a component. `set`: the group that holds the variants of one, see Components |
 | `variant` | string | `""`. Only on a `main` inside a `set`: its combination, `"Estado=activo, Tamaño=grande"` |
 | `source` | string | `""`. In an instance: the id of the node of the component that this one follows |
@@ -64,6 +65,19 @@ Node (every field is always present in output; all but `type` are optional on in
 Tokens: map of name to color, for example `primary` -> `#4f46e5`; used as `"$primary"`. An unknown token is `bad_value`.
 Text is measured with Arial/Helvetica advance widths (bold table from weight 600), so the web must draw `Arial, Helvetica, sans-serif`. A bundled font is measured with its own widths and its own ascent and descent; characters it lacks are measured and drawn in Arial. Neither kerning nor ligatures are used.
 Limits: 5000 nodes, 64 levels, 6000 ops per call, 10000 characters per text.
+
+### Motion
+
+Up to 8 rules separated by commas: `<when> <what> [<node> | [<variant>]] [<how>] [one] [<n>ms] [<easing>] [+<n>ms]`, for example `"click go prices left 400ms, hover state [Estado=activo] 150ms out, view up 600ms +80ms"`. The engine checks the grammar (`engine/motion.blood`) and stores it tidied; it does not check that the node or the variant exist. `web/js/motion.js` reads it for the editor and the server.
+
+| When | What |
+|---|---|
+| `click` | `go <node>` (its screen, and the place of the node in it), `open <frame>` (on top), `close`, `back`, `show <node>` (hides the siblings that other rules show), `state [variant]` (again to go back; `one`: only one of its siblings at a time), `next <row>`, `prev <row>` (carousel) |
+| `hover`, `press` | `state [variant]`, `lift`, `grow`, `shrink`, `dim` |
+| `load`, `view` | `fade`, `up`, `down`, `left`, `right`, `zoom`, `count` (a text counts up to its first number) |
+| `loop` | `left`, `right` (endless band of its children), `float`, `pulse`, `spin` |
+
+`how` (for `go`, `open`, `show`): `none`, `fade`, `left`, `right`, `up`, `down`, `zoom`. Easings: `linear`, `ease`, `in`, `out`, `in-out`, `spring`. An instance follows the field like any other; with one of its own it still has the `state` rules of its component for the moments it says nothing about. A rule that names a layer of a component means, in an instance, the layer that follows it.
 
 ### Components
 
@@ -74,7 +88,7 @@ An instance is made of ordinary nodes with ids of their own, so layout, drawing,
 - Components may hold instances of others, never of themselves (`cycle`). A copy of a component, or of a frame that holds it, is an instance of it.
 - Deleting a component with instances outside of what is deleted is `in_use`; `"detach": true` turns them into ordinary nodes first, which look the same.
 - Variants are mains side by side in a `set`, all with the same property names and each with a different combination. Properties and values are those that the variants have. The set and its variants share one name. A set holds nothing else, and its last variant takes it away.
-- Choosing another variant or component keeps the ids and the changed content (`fill`, `visible`, `text`, `icon`, `image`, `fit`) of each layer that has a counterpart: **same type and same name** in both components; repeated names are paired in drawing order. Layers left without a pair are paired in that order too when both components have the same number of them of that type. The rest of the changes are dropped. The outermost node keeps its name, visibility and changed size.
+- Choosing another variant or component keeps the ids and the changed content (`fill`, `visible`, `text`, `icon`, `image`, `fit`, `motion`) of each layer that has a counterpart: **same type and same name** in both components; repeated names are paired in drawing order. Layers left without a pair are paired in that order too when both components have the same number of them of that type. The rest of the changes are dropped. The outermost node keeps its name, visibility, motion and changed size.
 - `create` accepts the four fields, so that the nodes of `doc` can be created again elsewhere. Links that do not hold there (the component is missing, layers are missing) are left out and the nodes are ordinary; in `load` they are an error. What the node looks like always wins: a difference with the source becomes an override.
 - Documents saved before components existed open unchanged.
 
@@ -95,7 +109,7 @@ An instance is made of ordinary nodes with ids of their own, so layout, drawing,
 | `{"cmd":"draft_discard","id"}` | nothing more |
 | `{"cmd":"save"}` | `file`: `{"version":1,"nodes":[...],"tokens":{...}}` (main only) |
 | `{"cmd":"load","file":{...}}` | `rev`. Replaces main, clears drafts and history. Validates everything |
-| `{"cmd":"export_html","target","id"}` | `html`: that frame as standalone semantic HTML + CSS (flex for auto-layout), all text escaped |
+| `{"cmd":"export_html","target","id"}` | `html`: that frame as standalone semantic HTML + CSS (flex for auto-layout), all text escaped, without motion; `ids`: the node of each class of the page, `n0` first |
 
 Ops:
 - `{"op":"create","node":{...},"index":n?}`. `index` is the position among siblings, default on top. A later op in the same call may use this node's `id`
@@ -134,8 +148,9 @@ A project has its own document, tokens, images, undo history, drafts and AI conv
 |---|---|
 | `document.json` | main: what `save` returns (atomic write, debounced, flushed on exit) |
 | `assets/` | its images |
-| `drafts/` | each open draft: `<key>.json` `{"version":1,"id","label","at","base"}`, with the document it started from, and `<key>.jsonl`, to which every `{"ops"}` and `{"talk"}` is added (`server/src/drafts.mjs`) |
+| `drafts/` | each open draft: `<key>.json` `{"version":1,"id","label","at","base"}`, with the document it started from, and `<key>.jsonl`, to which every `{"ops"}`, `{"talk"}` and `{"agent"}` is added (`server/src/drafts.mjs`) |
 | `project.json` | `{"version":1,"name","created","trashed"?,"from"?}`, or `{"erasing":true}`. `trashed` = when it went to the trash. `from` = hash of the old single document it was made of |
+| `design.json` | rules and skills of the project: `{"version":1,"guides":[{"id","kind":"rule"|"skill","name","when","text","on"}]}` (`server/src/guides.mjs`). `data/design.json` has the ones of every project. Copied when a project is duplicated |
 | `thumb-<key>.webp` | thumbnail; `key` changes with every save of the document |
 
 - Ids are made by the server (`p` and 12 hex characters) and are the only thing that becomes a path (`server/src/projects.mjs`). Names are free text of up to 80 characters and may repeat.
@@ -158,9 +173,12 @@ HTTP. The page names the project in the address, `?p=<project>`; a session token
 - `POST /api/thumb?p=&k=`, page only: the body is the thumbnail (WebP, 600 KB at most) that the start screen drew of the document `k`; `conflict` if it has changed since. `GET /p/<project>/thumb?k=` returns it.
 - `POST /api/mcp-session` `{"project"?}`, page only: a new draft and its token for an AI connected by hand: `{"ok":true,"project":{"id","name"},"draft","token"}`. `project` is an id or a name; without it, the only project there is. If it is not clear which one, `unknown_project` with the list.
 - `POST /api/selection`, Bearer only: `{"ok":true,"ids":[...]}`, what the person had selected when they sent the current request.
+- `POST /api/share` `{"tasks":[{"name","task","screen"?}|{"agent","task"}]}`, Bearer only, for the main agent of a draft while it works: see Agents of a draft. Returns `{"ok":true,"agents":[{"agent","name"}]}`.
+- `POST /api/guides` `{"skill"?}`, Bearer only: `{"ok":true,"text"}`, the rules and the list of skills, or what that skill says. An AI can only read them.
 - `POST /api/render` `{"id"?}`, Bearer only: pictures of the session's draft, `{"ok":true,"images":[{"x","y","w","h","scale","png"}]}` (`png` in base64, page coordinates, at most 3 pictures of 1400x1500 and 3.5 MB together). Errors: `unknown_node`, `no_picture` (no Chrome or Edge, nothing to see, or it failed). An installed Chrome or Edge without a window, with a temporary profile, runs the editor's `web/js/render.js`; content enters as data painted on a canvas and the page has no network. `BLOODFG_BROWSER` chooses another browser.
 - Images. `POST /api/images?p=` from the editor page (cookie and Origin; the body is the file, `x-name` its name URI-encoded): `{"ok":true,"id","name","ext","w","h","bytes"}`, or `bad_value` (not PNG, JPEG or WebP by its bytes) or `limit` (10 MB, 10000 px per side, 40 megapixels; 500 images or 500 MB in all). Files are kept in `assets/<id>.<ext>` of the project, the id being a hash of the content; nothing deletes them. The page writes every picture again as WebP of at most 2400 px before sending it, which also drops the metadata of photos. The same URL with a Bearer token returns what the AI may use: `{"ok":true,"images":[{"id","name","w","h"}],"picture"}` (the newest 24, `picture` = PNG sheet in base64, or `""`). An agent's `apply` with an unknown `image` is `bad_value`.
 - `GET /p/<project>/assets/<id>`: the image, only with the cookie of the page.
+- `GET /p/<project>/play?screen=<frame>&view=<main or draft>`, only with the cookie: the design as a page that moves, with every screen that can be reached from that one, its fonts and its images inside (`server/src/play.mjs`). Each state is the same screen exported again, in an engine of its own, with those instances swapped to the variant; what differs becomes CSS. `web/js/play-runtime.js` does the rest. Its policy is `sandbox allow-scripts` with that script as the only one, by hash, and no network: it cannot reach the editor nor its cookie. The export of a frame with motion is this page.
 - `export_html` names the fonts and writes each image as `var(--img-<id>,none)`. The editor adds the bundled fonts and the images to the page as `data:` URLs (`web/js/fonts.js`, `embed`); an AI gets the page without them.
 
 WebSocket `/ws?p=<project>`, JSON messages. A connection has one project for as long as it lasts; without `p` it is a start screen, which can only ask for `projects` and `agents`.
@@ -169,17 +187,19 @@ Web to server:
 - `{"t":"cmd","rid":n,"req":{engine command}}`
 - `{"t":"projects","rid":n,"req":{request about projects}}`
 - `{"t":"agents","rid":n}`
-- `{"t":"talks","rid":n}`: what was said in the drafts of the project, for an editor that comes back: `{"ok":true,"talks":[{"draft","items":[{"run","at","prompt"}|{"run","at","ev"}]}]}`, without the `progress` events
-- `{"t":"agent_run","rid":n,"provider":"claude","model":""?,"prompt":"...","selection":["id"],"draft":"id"?,"task":"components"?}` (`draft` continues that draft and conversation; with `task` the request carries the repeated pieces of the selection, or of the whole document, instead of its nodes)
-- `{"t":"agent_warm","rid":n,"provider","model"?,"draft"?}`: the person is about to ask. Starts the CLI if it can stay open; sends nothing to the model, answers `{"ok":true}` at once and never fails
-- `{"t":"agent_stop","rid":n,"run":"id"}`
+- `{"t":"talks","rid":n}`: what was said in the drafts of the project, for an editor that comes back: `{"ok":true,"talks":[{"draft","agents":[{"id","name","screen"}],"items":[{"run","agent"?,"at","prompt"}|{"run","agent"?,"at","ev"}]}]}`, without the `progress` events
+- `{"t":"agent_run","rid":n,"provider":"claude","model":""?,"prompt":"...","selection":["id"],"draft":"id"?,"agent":"a1"?,"alone":true?,"task":"components"?}` (`draft` continues that draft, and the conversation with its main agent or with `agent`; `alone`: it must not share the work; with `task` the request carries the repeated pieces of the selection, or of the whole document, instead of its nodes)
+- `{"t":"agent_warm","rid":n,"provider","model"?,"draft"?,"agent"?}`: the person is about to ask. Starts the CLI if it can stay open; sends nothing to the model, answers `{"ok":true}` at once and never fails
+- `{"t":"agent_stop","rid":n,"run":"id"}`, or `"draft"` for all its agents
 
 Server to web. All but `project` go only to the editors of that project:
 - `{"t":"project","id","project":{...}|null}` to every page, when something that the start screen shows changes (`null` = erased)
 - `{"t":"res","rid":n,"res":{...}}` (`res` always has the engine's `ok`/`error` shape)
 - `{"t":"changed","target":"main"|draftId,"rev":n}` after any change (the web then asks for `resolve` and `doc`)
 - `{"t":"drafts","drafts":[...]}` when the list changes
-- `{"t":"agent","run":"id","draft":"id","ev":{...}}` with `ev` one of `{"k":"start","provider"}`, `{"k":"text","text"}`, `{"k":"tool","name","summary"}`, `{"k":"done"}`, `{"k":"error","message"}`, or `{"k":"progress","phase"}` while the model works: `phase` is `"thinking"`, `"writing"` (a text) or `"tool"`, which adds `name` (the tool whose call is being written), `count` (nodes or tokens written so far) and `last` (name of the last one). A CLI that does not stream sends no progress
+- `{"t":"team","draft":"id","agents":[{"id","name","screen"}]}` when the main agent of a draft gives work to new ones
+- `{"t":"guides","id":"<project>"|""}` when rules or skills change (`""` = the ones of every project)
+- `{"t":"agent","run":"id","draft":"id","agent":"a1"?,"ev":{...}}` (without `agent`, the main one) with `ev` one of `{"k":"wait"}` (for its turn), `{"k":"task","text"}` (what the main agent asks it), `{"k":"start","provider"}`, `{"k":"text","text"}`, `{"k":"tool","name","summary"}`, `{"k":"done"}`, `{"k":"error","message"}`, or `{"k":"progress","phase"}` while the model works: `phase` is `"thinking"`, `"writing"` (a text) or `"tool"`, which adds `name` (the tool whose call is being written), `count` (nodes or tokens written so far) and `last` (name of the last one). A CLI that does not stream sends no progress
 
 While a `create_nodes`, `create_instances` or `set_tokens` call is being written, `doc`, `resolve` and `draft_diff` of that draft over the WebSocket already include its finished nodes, and `changed` is sent as they grow, with a fractional `rev` between the draft's own ones. The draft itself, and what the AI reads, change only when the call arrives; what never arrives disappears. Nodes without an `id` are called `live_*` until then.
 
@@ -196,6 +216,9 @@ Requests about projects. The ones that return a project return `{"ok":true,"proj
 | `{"cmd":"restore","id"}` | `project` |
 | `{"cmd":"erase","id"}` | nothing more. Only from the trash; deletes the files |
 | `{"cmd":"look","id"}` | `nodes`, `tokens`, `res` (resolved), `key`, `screens: [{"id","name","type","group"}]`; screens that share tokens or images have the same `group`. Does not open the project |
+| `{"cmd":"guides","id"?}` | `general` and `project`, lists of rules and skills |
+| `{"cmd":"guide_put","id"?,"guide":{"id"?,"kind","name","when"?,"text","on"?}}` | `guide`. New, or with its `id` changed in the fields that come. Of the project `id`, or without it of all. Codes: `bad_value`, `limit`, `duplicate_name`, `unknown_guide`, `guides_damaged` |
+| `{"cmd":"guide_drop","id"?,"guide":"id"}` | nothing more |
 | `{"cmd":"transfer","from","nodes":[ids],"to"?,"name"?,"move"?}` | `project` (the destination: `to`, or a new one called `name`), `nodes` (ids there), `renamed` (tokens), `layers`, `components` (that came along), `kept` (screens that stayed because they are components in use), `detached` (instances of the origin), `moved` (false if they stayed in the origin) |
 
 Codes of the server: `unknown_project`, `project_trashed`, `project_damaged`, `not_saved` (the destination could not be written; nothing was moved), `forbidden`, `unauthorized`, `not_found`, `internal`, `engine_crash`, and the ones of the engine.
@@ -205,13 +228,22 @@ Codes of the server: `unknown_project`, `project_trashed`, `project_damaged`, `n
 The server launches the official CLI, already signed in by the user. It never reads, copies or asks for credentials or tokens.
 For each run it removes API key variables from the child's environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`...) so that the subscription is used.
 
-Runs, conversations and the CLI that is started ahead belong to one project; they go on when the person leaves it. The limit of 4 runs at the same time is for all of them together.
+Runs, conversations and the CLI that is started ahead belong to one project; they go on when the person leaves it. At most 4 work at the same time, for all of them together; the others wait, up to 24 in all, and what a person asks goes before what an agent asks.
 Each run: new draft, session token, empty temporary folder as cwd, only the bloodfg MCP server, no file or shell tools wherever the CLI allows it.
 A CLI whose adapter has `say` stays open between the requests of a draft (5 minutes idle, 3 waiting at most) and is started ahead with `agent_warm`; its process and session token end together. Stopping, an error, another model or closing the draft end the process; the next request resumes the conversation.
 The request carries the selected nodes, or the ones it names, plus the top-level frames and the tokens (`server/src/context.mjs`). `get_document` without `id` returns an outline above 150 nodes.
+
+### Agents of a draft
+
+A draft has a main agent (`""`) and up to 12 more (`a1`, `a2`...), each with its own CLI, conversation and session token, all in the same draft. When a request needs several screens, the main one lays the base (tokens, components, empty screens) and calls `share_work`; `AgentManager.share` checks the tasks, all or nothing, and starts one agent for each. It decides by `SHARE_GUIDE`, which only it gets. Every request tells an agent who it is, its screen, who the others are and what the person asked in full (`describeTeam`). To avoid clashes their ids start with `a1-`, `a2-`...; that and staying in their own screen are asked, not enforced. The draft is accepted or discarded as a whole. The live preview keeps apart what each one is writing.
+
+### Rules and skills
+
+A rule goes with every request; a skill goes by its name and when to use it, and the AI reads it with `read_skill`. Those of the project win over the general ones, and a skill of the project hides the general one with its name. They are sent once per conversation, and again when they change. An AI connected by hand gets them in the MCP `instructions`.
+
 Any other MCP client can connect too: `npm run mcp-config -- "<project name or id>"` prints the configuration and creates a draft for it.
 
-MCP tools: `get_document`, `get_selection`, `create_nodes`, `update_nodes`, `move_node`, `delete_nodes`, `duplicate_node`, `set_tokens`, `inspect_layout` (compact resolved tree plus warnings: overflow, overlaps, empty or cut text, text at an edge, padding eaten, low contrast), `export_html`, `view_design` (PNG of a frame or the page), `list_images` (the person's images, with thumbnails), `create_instances`, `make_components` (existing pieces become components and instances, through `convert`; compares the resolved layout before and after and reports what was refused), `edit_components` (swap, reset, detach, variants, properties).
+MCP tools: `get_document`, `get_selection`, `create_nodes`, `update_nodes`, `move_node`, `delete_nodes`, `duplicate_node`, `set_tokens`, `inspect_layout` (compact resolved tree plus warnings: overflow, overlaps, empty or cut text, text at an edge, padding eaten, low contrast), `export_html`, `view_design` (PNG of a frame or the page), `list_images` (the person's images, with thumbnails), `read_skill`, `share_work` (only the main agent of a draft that bloodfg started), `create_instances`, `make_components` (existing pieces become components and instances, through `convert`; compares the resolved layout before and after and reports what was refused), `edit_components` (swap, reset, detach, variants, properties).
 In what the AI reads, a layer of an instance whose source is in the same list only shows its overrides.
 
 ## 6. Desktop app

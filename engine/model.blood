@@ -68,6 +68,8 @@ pub struct Node {
     /// The id of a picture that the server keeps, and whether it covers the box or fits inside.
     pub image: str = ""
     pub contain: bool = false
+    /// Kept in the tidy form of motion.blood.
+    pub motion: str = ""
     pub part: Part = .None
     /// The combination of a main component inside a group: "Size=big, State=on".
     pub variant: str = ""
@@ -124,7 +126,7 @@ pub fn Node.new(id: str, kind: Kind) -> Node {
     n
 }
 
-pub fn Node.bytes(n: Node) -> u64 { n.id.len() + n.name.len() + n.text.len() + n.icon.len() + n.gradient.len() + n.shadow.len() + n.font.len() + n.image.len() + n.source.len() + n.variant.len() }
+pub fn Node.bytes(n: Node) -> u64 { n.id.len() + n.name.len() + n.text.len() + n.icon.len() + n.gradient.len() + n.shadow.len() + n.font.len() + n.image.len() + n.source.len() + n.variant.len() + n.motion.len() }
 
 pub fn valid_name(s: str, max: u64) -> bool {
     let b: [u8] = s
@@ -284,6 +286,7 @@ pub fn Node.set_field(mut n: Node, key: str, v: std.json.DocNode) -> bool fails 
                 _ => fail one_of(key, "cover, contain")
             }
         }
+        "motion" => { n.motion = tidy_motion(get_text(key, v)?)? }
         _ => { return false }
     }
     true
@@ -298,7 +301,7 @@ priv fn valid_image(s: str) -> bool {
 
 pub fn Node.fit(n: Node) -> str { if n.contain { "contain" } else { "cover" } }
 
-pub const FIELDS: str = "name, x, y, w, h, sizeW, sizeH, fill, stroke, strokeW, radius, opacity, visible, clip, layout, gap, padX, padY, align, justify, text, fontSize, fontWeight, lineHeight, textAlign, icon, gradient, shadow, font, image, fit"
+pub const FIELDS: str = "name, x, y, w, h, sizeW, sizeH, fill, stroke, strokeW, radius, opacity, visible, clip, layout, gap, padX, padY, align, justify, text, fontSize, fontWeight, lineHeight, textAlign, icon, gradient, shadow, font, image, fit, motion"
 
 /// Whether two nodes have the same value in field `i` of FIELDS.
 pub fn same_field(a: Node, b: Node, i: u64) -> bool {
@@ -334,6 +337,7 @@ pub fn same_field(a: Node, b: Node, i: u64) -> bool {
         28 => a.font == b.font
         29 => a.image == b.image
         30 => a.contain == b.contain
+        31 => a.motion == b.motion
         _ => true
     }
 }
@@ -372,11 +376,12 @@ pub fn take_field(mut a: Node, b: Node, i: u64) {
         28 => { a.font = b.font.clone() }
         29 => { a.image = b.image.clone() }
         30 => { a.contain = b.contain }
+        31 => { a.motion = b.motion.clone() }
         _ => {}
     }
 }
 
-pub const FIELD_COUNT: u64 = 31
+pub const FIELD_COUNT: u64 = 32
 
 /// Position of a field in FIELDS, or FIELD_COUNT.
 pub fn field_at(key: str) -> u64 {
@@ -482,6 +487,7 @@ pub fn Node.put(n: Node, parent: str, mut o: std.bytes.Bytes) {
     put_str(mut o, "font", n.font)
     put_str(mut o, "image", n.image)
     put_str(mut o, "fit", n.fit())
+    put_str(mut o, "motion", n.motion)
     put_str(mut o, "component", n.part.text())
     put_str(mut o, "variant", n.variant)
     put_str(mut o, "source", n.source)

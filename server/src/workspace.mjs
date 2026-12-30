@@ -7,6 +7,7 @@ import { migrate } from './migrate.mjs';
 import { Project, pictureOf } from './project.mjs';
 import { countDrafts } from './drafts.mjs';
 import { Refusal } from './refusal.mjs';
+import { dropGuide, putGuide, readGuides } from './guides.mjs';
 import { screensOf, transfer } from './transfer.mjs';
 
 export class Workspace {
@@ -76,11 +77,11 @@ export class Workspace {
     return /** @type {T} */ (out);
   }
 
-  /** The project and draft of an agent's token. @param {string} token */
+  /** The project, the draft and the agent of an agent's token. @param {string} token */
   session(token) {
     for (const p of this.rooms.values()) {
-      const draft = p.sessions.get(token);
-      if (draft) { p.lastUsed = Date.now(); return { project: p, draft }; }
+      const s = p.sessions.get(token);
+      if (s) { p.lastUsed = Date.now(); return { project: p, ...s }; }
     }
     return null;
   }
@@ -149,7 +150,10 @@ export class Workspace {
         }
         case 'look': return { ok: true, ...this.look(req.id) };
         case 'transfer': return this.transfer(req);
-        default: throw new Refusal('bad_request', '"cmd" must be list, create, rename, duplicate, trash, restore, erase, look or transfer.');
+        case 'guides': return { ok: true, general: readGuides(this.disk.root), project: req.id ? readGuides(this.guideDir(req.id)) : [] };
+        case 'guide_put': { const guide = putGuide(this.guideDir(req.id), req.guide); this.o.tell({ t: 'guides', id: req.id ?? '' }); return { ok: true, guide }; }
+        case 'guide_drop': dropGuide(this.guideDir(req.id), req.guide); this.o.tell({ t: 'guides', id: req.id ?? '' }); return { ok: true };
+        default: throw new Refusal('bad_request', '"cmd" must be list, create, rename, duplicate, trash, restore, erase, look, transfer, guides, guide_put or guide_drop.');
       }
     } catch (e) {
       if (e instanceof Refusal) return e.response();
@@ -157,6 +161,9 @@ export class Workspace {
       return new Refusal('internal', `It could not be done: ${/** @type {Error} */ (e).message}`).response();
     }
   }
+
+  /** Where the rules and skills are: of a project, or without one of all. @param {unknown} id */
+  guideDir(id) { return id === undefined || id === '' ? this.disk.root : this.disk.path(this.disk.get(id).id); }
 
   /** @param {string} id */
   done(id) {

@@ -1,5 +1,5 @@
 // The projects on disk: data/projects/<id>/ with document.json, assets/, project.json (its name,
-// and when it went to the trash) and a cached thumbnail. The id is generated here and is the only
+// and when it went to the trash), design.json (its rules and skills) and a cached thumbnail. The id is generated here and is the only
 // thing that becomes a path; a name never does.
 //
 // A project appears by renaming a finished folder, so an interruption never leaves half of one.
@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import { sniff } from './assets.mjs';
 import { renameWithRetry, writeAtomic } from './store.mjs';
 import { Refusal } from './refusal.mjs';
+import { FILE as GUIDES } from './guides.mjs';
 
 const ID = /^p[0-9a-f]{12}$/, UNFINISHED = /^\.new-p[0-9a-f]{12}$/;
 const THUMB = /^thumb-([0-9a-z]+-[0-9a-z]+)\.webp$/, MAX_THUMB = 600_000;
@@ -36,6 +37,7 @@ export function cleanName(s) {
 export class Projects {
   /** @param {string} dataDir */
   constructor(dataDir) {
+    this.root = dataDir;
     this.dir = path.join(dataDir, 'projects');
     /** @type {Map<string, Entry>} */
     this.entries = new Map();
@@ -131,6 +133,7 @@ export class Projects {
     return this.create(`${name.slice(0, 72)} (copia)`, null, to => {
       fs.copyFileSync(path.join(dir, 'document.json'), path.join(to, 'document.json'));
       copyFolder(path.join(dir, 'assets'), path.join(to, 'assets'));
+      copyGuides(dir, to);
       const now = new Date();
       fs.utimesSync(path.join(to, 'document.json'), now, now);
     });
@@ -143,6 +146,7 @@ export class Projects {
   bring(from) {
     const data = [from, path.join(from, 'data')].find(d => ['projects', 'document.json'].some(f => fs.existsSync(path.join(d, f))));
     if (!data || path.resolve(data) === path.dirname(path.resolve(this.dir))) return [];
+    copyGuides(data, this.root);
     const there = path.join(data, 'projects');
     if (!fs.existsSync(there)) return [this.create('Mi documento', null, to => copyProject(data, to))]; // from before there were projects
     const out = [];
@@ -208,6 +212,13 @@ function copyProject(from, to) {
   fs.utimesSync(b, atime, mtime);
   copyFolder(path.join(from, 'assets'), path.join(to, 'assets'));
   copyFolder(path.join(from, 'drafts'), path.join(to, 'drafts'));
+  if (fs.existsSync(path.join(from, 'project.json'))) copyGuides(from, to); // in the old single document the folder is the data folder
+}
+
+/** The rules and skills, unless there are some already. @param {string} from @param {string} to */
+function copyGuides(from, to) {
+  const a = path.join(from, GUIDES), b = path.join(to, GUIDES);
+  if (fs.existsSync(a) && !fs.existsSync(b)) fs.copyFileSync(a, b);
 }
 
 /** Files of one folder, checked. @param {string} from @param {string} to */

@@ -127,6 +127,10 @@ priv fn Engine.dispatch(mut e: Engine, req: [u8]) fails { Fault } {
             let id = need_str(j, "id")?
             let .Some(slot) = e.spaces[s].tree.find(id) else { fail fault("unknown_node", "there is no node \"${cut(id)}\"") }
             put_str(mut e.out, "html", export_html(e.spaces[s].tree, slot))
+            // The node of each class of the page: `n3` is the fourth.
+            let ids: Vec<str> = []
+            for b in resolve(e.spaces[s].tree, slot) { ids.push(e.spaces[s].tree.id_of(b.slot)) }
+            put_ids(mut e.out, "ids", ids)
         }
         _ => fail fault("bad_request", "`cmd` must be one of: apply, doc, resolve, undo, redo, draft_new, draft_list, draft_diff, draft_accept, draft_discard, save, load, export_html")
     }

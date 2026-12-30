@@ -26,6 +26,7 @@ cd engine && sh ../scripts/blood.sh test    # solo las pruebas de Blood
 | `text.blood`, `widths.blood` | Medición y corte de texto con los anchos de Arial (tabla generada) |
 | `fonts.blood`, `icons.blood` | Fuentes e iconos incluidos (generados por `scripts/make-fonts.mjs` y `scripts/make-icons.mjs`) |
 | `paint.blood` | Degradados y sombras |
+| `motion.blood` | Reglas de movimiento: las valida y las ordena; las reproduce la web |
 | `layout.blood` | Auto-layout y árbol resuelto |
 | `html.blood` | Exportación a HTML |
 | `engine.blood` | Comandos, historial, borradores y ABI |

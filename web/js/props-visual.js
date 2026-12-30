@@ -59,7 +59,7 @@ function effect(p, f, { k, label, options, title, parts }) {
 }
 
 /** A number inside an effect. */
-function amount(p, k, label, get, put, { min = -1000, max = 1000 } = {}) {
+export function amount(p, k, label, get, put, { min = -1000, max = 1000 } = {}) {
   const input = el('input', { 'data-k': k, inputMode: 'decimal', autocomplete: 'off', 'aria-label': label });
   // What was typed belongs to the layers that were selected then: it is never saved in others.
   const owners = () => [...state.selection].join();

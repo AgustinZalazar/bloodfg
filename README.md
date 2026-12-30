@@ -34,6 +34,10 @@ Cada proyecto tiene su documento, sus colores, sus imágenes, sus borradores y s
 
 Los borradores y lo hablado con la IA en cada uno se guardan y siguen ahí al volver a abrir. El historial de deshacer no: se pierde al cerrar bloodfg.
 
+## Movimiento
+
+En las propiedades de una capa, «Movimiento» dice qué hace: ir a otra pantalla, abrir un menú, cambiar de variante al pasar el mouse, aparecer al bajar, contar, moverse sin parar. También puedes pedírselo a la IA. «Reproducir» (P) muestra el diseño funcionando, y al exportar una pantalla con movimiento el HTML se mueve igual.
+
 ## IAs
 
 - **Claude Code:** usa tu sesión iniciada, sin API key.
@@ -42,12 +46,17 @@ Los borradores y lo hablado con la IA en cada uno se guardan y siguen ahí al vo
 
 La IA trabaja en un borrador; el original no cambia hasta que lo aceptas.
 
+**Varios agentes a la vez.** Si pides varias pantallas, el agente principal arma la base (colores, componentes) y reparte el resto: cada agente dibuja su pantalla al mismo tiempo que los demás. En el panel ves qué hace cada uno; toca uno para hablar con él y pedirle cambios sobre lo suyo. Trabajan cuatro a la vez y los demás esperan su turno. Termina antes, pero gasta más de tu suscripción; se apaga en el menú del agente, «Repartir lo grande entre varios agentes».
+
+**Reglas y skills.** En «Reglas», arriba del panel, escribes lo que la IA tiene que respetar, en todos los proyectos o solo en uno. Una regla va con cada pedido. Una skill es una guía más larga que la IA lee solo cuando le sirve; puedes importar archivos SKILL.md. Se guardan en `data/design.json` y en la carpeta de cada proyecto.
+
 ## Desarrollo
 
     npm install                 # también lo necesario para desarrollar
     npm test                    # servidor y lógica del editor
     npm run app                 # la app de escritorio sin empaquetar
     node web/test/browser.mjs   # editor en Chrome sin ventana
+    node web/test/play.mjs      # diseños en marcha, igual
     sh engine/build.sh          # compila y prueba el motor (Git Bash)
 
 El motor ya viene compilado. Para recompilarlo hacen falta Blood 0.0.26 y LLVM en `%LOCALAPPDATA%\bloodfg-tools`.

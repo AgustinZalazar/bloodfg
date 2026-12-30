@@ -24,10 +24,16 @@ export const state = {
   viewport: { x: 0, y: 0, z: 1 },
   editing: null,          // id of the text being typed
   providers: null,        // null = asking, [] = none, {error}
-  talks: new Map(),       // draft -> conversation with the agent
+  talks: new Map(),       // draft, or draft/agent -> conversation with that agent, see talkKey
+  teams: new Map(),       // draft -> [{id, name, screen}], the agents that the main one gave a part to
   projects: new Map(),    // id -> what the start screen shows of it
   projectsReady: false,
 };
+
+/** The main agent of a draft is "". */
+export const talkKey = (draft, agent = '') => (agent ? `${draft}/${agent}` : draft);
+/** How many agents of a draft have something to do. */
+export const atWork = draft => ['', ...(state.teams.get(draft) || []).map(a => a.id)].filter(a => state.talks.get(talkKey(draft, a))?.run).length;
 
 export const doc = () => state.docs[state.view] || null;
 export const readOnly = () => state.view !== 'main';
@@ -74,6 +80,8 @@ const net = new Net({
     else if (m.t === 'drafts') setDrafts(m.drafts);
     else if (m.t === 'project') { if (m.project) state.projects.set(m.id, m.project); else state.projects.delete(m.id); emit('projects', m.id); }
     else if (m.t === 'agent') emit('agent-event', m);
+    else if (m.t === 'team') { state.teams.set(m.draft, m.agents); emit('team'); }
+    else if (m.t === 'guides') { if (!m.id || m.id === project) emit('guides'); }
     else if (m.t === 'error') { fail(m.error); hello(); } // the engine restarted: revisions may start over
   },
 });

@@ -20,6 +20,8 @@ export function summarize(tool, input) {
       case 'make_components': return `${count(i.components, 'component')}${names(i.components) ? `: ${names(i.components)}${i.components.length > 3 ? '...' : ''}` : ''}`;
       case 'edit_components': return [...new Set(list(i.changes).map(c => c?.action))].join(', ');
       case 'move_node': return `${i.id} into ${i.parent || 'the page'}`;
+      case 'share_work': return list(i.tasks).map(t => t?.name ?? t?.agent).filter(Boolean).join(', ');
+      case 'read_skill': return String(i.name ?? '');
       case 'set_tokens': return [...list(i.set).map(t => t?.name), ...list(i.delete).map(n => `-${n}`)].join(', ');
       default: return i.id ? String(i.id) : '';
     }

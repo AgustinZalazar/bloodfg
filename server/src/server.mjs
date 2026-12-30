@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { fail, loadWasmEngine } from './engine.mjs';
+import { EngineHost, fail, loadWasmEngine } from './engine.mjs';
 import { contentType, resolveStatic } from './static.mjs';
 import { loadAdapters } from './adapters.mjs';
 import { closeGuard } from './proc.mjs';
@@ -14,11 +14,15 @@ import { DesignRenderer, RenderError } from './render.mjs';
 import { isProjectId } from './projects.mjs';
 import { newDraftId } from './project.mjs';
 import { Refusal } from './refusal.mjs';
+import { skillText } from './guides.mjs';
+import { buildPlay, playPolicy, RUNTIME } from './play.mjs';
+import { embed } from '../../web/js/fonts.js';
 import { Workspace } from './workspace.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MAX_BROWSER = 64 * 1024 * 1024;
 const MAX_AGENT = 8 * 1024 * 1024;
+const RUNTIME_HASH = crypto.createHash('sha256').update(RUNTIME).digest('base64');
 /** What a draft-bound token may do, and the field that names the draft in each command. @type {Record<string, 'target' | 'id'>} */
 const AGENT_COMMANDS = { apply: 'target', doc: 'target', resolve: 'target', export_html: 'target', draft_diff: 'id' };
 
@@ -86,6 +90,12 @@ export async function startServer(o = {}) {
       const own = url.match(/^\/p\/([^/]+)(?:\/(.*))?$/);
       if (own) {
         const [, id, rest = ''] = own, known = isProjectId(id) && work.disk.entries.has(id);
+        if (rest === 'play') {
+          if (!known || !goodCookie(req)) return json(404, fail('not_found', 'Not found.'));
+          const html = await play(work.use(id), ask);
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'same-origin', 'referrer-policy': 'no-referrer', 'content-security-policy': playPolicy(RUNTIME_HASH) });
+          return res.end(req.method === 'HEAD' ? undefined : html);
+        }
         if (rest) {
           const image = !known || !goodCookie(req) ? null
             : rest === 'thumb' ? { type: 'image/webp', body: work.disk.readThumb(id) } : rest.startsWith('assets/') ? readImage(work.disk.path(id), rest.slice(7)) : null;
@@ -119,12 +129,23 @@ export async function startServer(o = {}) {
     }
   });
 
+  /** The page that plays a design, with its fonts and pictures inside: `screen`, and `view` for a draft. @param {import('./project.mjs').Project} p @param {URLSearchParams} ask */
+  async function play(p, ask) {
+    const doc = p.engine.call({ cmd: 'doc', target: ask.get('view') || 'main' });
+    if (!doc.ok) throw new Refusal(doc.error.code, doc.error.message);
+    return embed(buildPlay(new EngineHost(createEngine), doc, ask.get('screen') ?? '').html, async (/** @type {string} */ file) => {
+      if (file.startsWith('/assets/')) { const f = p.assets.read(file.slice(8)); return f && { type: f.type, base64: f.body.toString('base64') }; }
+      const real = resolveStatic(webDir, file);
+      return real && { type: contentType(real), base64: fs.readFileSync(real).toString('base64') };
+    });
+  }
+
   /** @param {http.IncomingMessage} req @param {string} url @param {URLSearchParams} ask @param {(status: number, body: any) => void} json */
   async function post(req, url, ask, json) {
     const auth = req.headers.authorization;
     // A browser always sends Origin with a POST. A CLI does not, but then it must hold a session token.
     if (req.headers.origin !== undefined ? !goodOrigin(req) : !auth) return json(403, fail('forbidden', 'Unexpected Origin header.'));
-    const session = auth === undefined ? null : work.session(auth.replace(/^Bearer /i, '')), draft = session?.draft;
+    const session = auth === undefined ? null : work.session(auth.replace(/^Bearer /i, '')), draft = session?.draft, agent = session?.agent ?? '';
     if (auth === undefined ? !goodCookie(req) : !draft) {
       return json(401, fail('unauthorized', auth ? 'This bloodfg session has ended (its draft was closed, the run finished or the server restarted).' : 'Open the editor page again to get a new session.'));
     }
@@ -139,7 +160,7 @@ export async function startServer(o = {}) {
         if (lost) return json(200, fail('bad_value', `There is no image "${lost.slice(0, 40)}". Use an id that list_images returns, or "" for none.`));
         if (body[field] !== draft) return json(403, fail('forbidden', `This session may only work on draft "${draft}": set "${field}" to it.`));
       }
-      const { res, notify } = project().run(body);
+      const { res, notify } = project().run(body, agent);
       json(200, res);
       return notify();
     }
@@ -182,7 +203,14 @@ export async function startServer(o = {}) {
       return json(200, { ok: true, images: images.map(({ id, name, w, h }) => ({ id, name, w, h })), picture });
     }
     // What the person had selected when they sent the request that this session is working on.
-    if (url === '/api/selection' && session) return json(200, { ok: true, ids: session.project.agents.selection(session.draft) });
+    if (url === '/api/selection' && session) return json(200, { ok: true, ids: session.project.agents.selection(session.draft, agent) });
+    // The main AI of a draft hands parts of the request to others: { tasks }. See agents.mjs.
+    if (url === '/api/share' && session) return json(200, agent ? fail('forbidden', 'Only the main agent can share the work.') : session.project.agents.share(session.draft, (await readJson(req, MAX_AGENT))?.tasks));
+    // The rules and skills of the person, as a text; or, with { skill }, what that one says.
+    if (url === '/api/guides' && session) {
+      const { skill } = await readJson(req, 10_000, {}), p = session.project;
+      return json(200, { ok: true, text: skill === undefined ? p.guides() : skillText(...p.guideLists(), skill) });
+    }
     // Used by `npm run mcp-config`: a draft and a token for an AI the user connects by hand.
     if (url === '/api/mcp-session' && !session) {
       const p = work.use(chooseProject(work, (await readJson(req, 10_000, {})).project));
@@ -213,16 +241,16 @@ export async function startServer(o = {}) {
           switch (m?.t) {
             case 'projects': return reply(work.manage(m.req));
             case 'agents': return reply({ ok: true, providers: await work.pool.providers() });
-            case 'talks': { const p = work.use(page); return reply({ ok: true, talks: [...p.talks].map(([draft, items]) => ({ draft, items })) }); }
+            case 'talks': { const p = work.use(page); return reply({ ok: true, talks: [...p.talks].map(([draft, items]) => ({ draft, agents: p.drafts.agents(draft), items })) }); }
             case 'cmd': { const p = work.use(page), { res, notify } = p.watch(m.req) ?? p.run(m.req); reply(res); return notify(); }
             case 'agent_run': {
               const p = work.use(page), { res, begin } = await p.agents.run(m);
-              if (res.ok) p.note(res.draft, { run: res.run, prompt: m.prompt });
+              if (res.ok) p.note(res.draft, { run: res.run, ...(m.agent && { agent: m.agent }), prompt: m.prompt });
               reply(res);
               return begin?.();
             }
             case 'agent_warm': reply({ ok: true }); return await work.use(page).agents.warm(m);
-            case 'agent_stop': return reply(work.use(page).agents.stop(m.run));
+            case 'agent_stop': return reply(work.use(page).agents.stop(m));
             default: return reply(fail('bad_request', 'Unknown message. "t" must be cmd, projects, agents, talks, agent_run, agent_warm or agent_stop.'));
           }
         } catch (e) {

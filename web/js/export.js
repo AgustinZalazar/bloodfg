@@ -1,6 +1,7 @@
 // Export a frame: preview without permissions, copy and download.
 import { state, doc, cmd, notify, fail, pathOf } from './store.js';
 import { el } from './dom.js';
+import { playUrl } from './play.js';
 import { embed, readFile } from './fonts.js';
 
 /** Frame to export: the selected one, the one that holds the selection, or the only one there is. */
@@ -20,10 +21,15 @@ export async function openExport() {
   const node = doc().tree.byId.get(id), size = doc().resById.get(id);
   const r = await cmd({ cmd: 'export_html', target: state.view, id });
   if (!r.ok) return fail(r.error);
-  const bare = r.html;
-  try { r.html = await embed(bare, readFile); } catch { notify('No se pudieron incluir las fuentes y las imágenes.'); }
+  const bare = r.html, tree = doc().tree, moves = (function any(k) { return !!tree.byId.get(k).motion || (tree.kids.get(k) ?? []).some(any); })(id);
+  try {
+    // What moves is exported as it is played, with the screens that it leads to.
+    const page = moves && await fetch(playUrl(id));
+    if (moves && !page.headers.get('content-type')?.startsWith('text/html')) throw new Error('not played');
+    r.html = moves ? await page.text() : await embed(bare, readFile);
+  } catch { notify('No se pudieron incluir las fuentes y las imágenes.'); }
 
-  const frame = el('iframe', { sandbox: '', title: `Vista previa de ${node.name}` });
+  const frame = el('iframe', { sandbox: moves ? 'allow-scripts' : '', title: `Vista previa de ${node.name}` });
   frame.srcdoc = r.html;
   frame.width = Math.ceil(size?.w ?? 800); frame.height = Math.ceil(size?.h ?? 600);
   const code = el('pre', { tabindex: 0, 'aria-label': 'Código HTML' }, r.html.replace(/(base64,)[\w+/=]+/g, '$1…'));

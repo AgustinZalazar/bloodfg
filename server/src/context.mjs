@@ -8,7 +8,7 @@ const MAX_CHARS = 12_000, MAX_NAMED = 8, MAX_FRAMES = 30;
 /** @type {Record<string, any>} */
 const DEFAULTS = {
   x: 0, y: 0, sizeW: 'fixed', sizeH: 'fixed', stroke: '', strokeW: 1, radius: 0, opacity: 1, visible: true, layout: 'none',
-  gap: 0, padX: 0, padY: 0, align: 'start', justify: 'start', text: '', fontSize: 16, fontWeight: 400, lineHeight: 1.4, textAlign: 'left', icon: '', gradient: '', shadow: '', font: '', image: '', fit: 'cover', component: '', variant: '', source: '', overrides: '',
+  gap: 0, padX: 0, padY: 0, align: 'start', justify: 'start', text: '', fontSize: 16, fontWeight: 400, lineHeight: 1.4, textAlign: 'left', icon: '', gradient: '', shadow: '', motion: '', font: '', image: '', fit: 'cover', component: '', variant: '', source: '', overrides: '',
 };
 /** Drops the fields that are at their default. @param {any} n */
 export function compact(n) {
@@ -61,9 +61,10 @@ export function named(nodes, prompt) {
 
 /**
  * @param {{ nodes: any[], tokens: Record<string, string> }} doc @param {string[]} selection @param {string} prompt @param {string} [task] "components" = turn what is repeated into components
+ * @param {string} [screen] the frame that the agent was given
  * @returns {string} "" when there is nothing to tell
  */
-export function describe({ nodes, tokens }, selection, prompt, task) {
+export function describe({ nodes, tokens }, selection, prompt, task, screen) {
   if (task === 'components') return describeRepeats({ nodes }, selection);
   if (!nodes.length) return '[The document is empty: there is nothing to read, so start drawing without calling get_document.]';
   const byId = new Map(nodes.map(n => [n.id, n])), parts = [];
@@ -72,6 +73,9 @@ export function describe({ nodes, tokens }, selection, prompt, task) {
   if (picked.length) {
     const text = lines(compactAll(subtree(nodes, picked)));
     parts.push(`The user has ${picked.length} node(s) selected: "this" or "these" means ${JSON.stringify(picked.slice(0, 200))}. ${text.length <= MAX_CHARS ? `They are, with everything inside:\n${text}` : 'They are too long to include: call get_selection.'}`);
+  } else if (screen && byId.has(screen)) {
+    const mine = subtree(nodes, [screen]), text = lines(compactAll(mine));
+    parts.push(`Your screen as it is now${text.length <= MAX_CHARS ? '' : ', only its first levels: call get_document with the id of a part to see more'}:\n${text.length <= MAX_CHARS ? text : lines(outline(mine.map(n => (n.id === screen ? { ...n, parent: '' } : n)), 3)).slice(0, MAX_CHARS)}`);
   } else {
     // Whole branches from the screen down to each node: a button is the parent of the text it is known by.
     const hits = named(nodes, prompt), show = new Set();
@@ -82,7 +86,28 @@ export function describe({ nodes, tokens }, selection, prompt, task) {
   const frames = nodes.filter(n => !n.parent);
   parts.push(`Top level of the page${frames.length > MAX_FRAMES ? ` (the last ${MAX_FRAMES} of ${frames.length})` : ''}:\n${lines(outline(frames.slice(-MAX_FRAMES), 1))}`);
   const made = listComponents(nodes);
+  // An agent that fills a screen places them at once, and for that it needs the ids of their layers.
+  const whole = screen && made.length ? lines(compactAll(subtree(nodes, nodes.filter(n => n.component).map(n => n.id)))) : '';
+  if (whole && whole.length <= MAX_CHARS) parts.push(`The components, with their layers:\n${whole}`);
   if (made.length) parts.push(`Components${made.length > 40 ? ` (40 of ${made.length})` : ''}, to use with create_instances:\n${lines(made.slice(0, 40))}`);
   parts.push(`Color tokens: ${JSON.stringify(tokens)}`);
   return `[About the document, ${nodes.length} nodes. It is up to date, so do not read again what is here. ${DATA_NOTE}${linksNote(nodes)}\n\n${parts.join('\n\n')}]`;
+}
+
+/**
+ * Who else works in the draft, for one of its agents.
+ * @param {import('./drafts.mjs').Agent[]} team without the main one @param {string} agent "" = the main one @param {string[]} working
+ */
+export function describeTeam(team, agent, working) {
+  if (!team.length) return '';
+  const me = team.find(a => a.id === agent);
+  const who = (/** @type {import('./drafts.mjs').Agent} */ a) => `- ${a.id} "${a.name}"${a.screen ? `, screen "${a.screen}"` : ''}${working.includes(a.id) ? ', working now' : ''}`;
+  if (!me) return `[Agents that you gave a part of this draft to. Changes that are small, or the same everywhere, are yours to make. To have several of them work on their own parts at the same time use share_work with their "agent". Leave alone the screens of those that are working now.\n${team.map(who).join('\n')}]`;
+  const others = team.filter(a => a !== me).map(who).join('\n');
+  return `[You are the agent ${me.id}, "${me.name}", one of several that work at the same time in this draft. The main agent laid the common base: tokens, components and the frames of the screens.
+- ${me.screen ? `Your part is inside the frame "${me.screen}". It exists already, with what the main agent put in it: fill it, and give it sizeH "hug" if its content is longer than the screen.` : 'Do only your part.'} Leave the other screens to their agents.
+- Place the components that exist with create_instances instead of drawing them again. Change a component or a token only if the person asks you to: it changes the screens of everybody. If you miss a color, add a token.
+- Start every id that you create with "${me.id}-": without it, it can clash with one of the others.
+- Every screen exists already, so "click go <id>" can lead to any of them. What is inside the others may be half done.
+- Give inspect_layout and view_design the id of your part, not the whole page.${others ? `\nThe others:\n${others}` : ''}]`;
 }

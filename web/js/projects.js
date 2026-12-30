@@ -2,6 +2,7 @@
 import { state, on, doc, readOnly, project, manage, notify, fail, rootsSelected } from './store.js';
 import { chain } from './tree.js';
 import { el, icon, menu, plural } from './dom.js';
+import { openGuides } from './guides.js';
 import { paintScreens, visibleScreens } from './thumbs.js';
 
 export const addressOf = id => `/p/${id}`;
@@ -110,6 +111,7 @@ export function editorMenu({ online, before }) {
     '-',
     { label: 'Cambiar el nombre…', run: () => renameProject(project) },
     { label: 'Duplicar', run: () => duplicateProject(project) },
+    { label: 'Reglas y skills de diseño…', run: openGuides },
     { label: sent.length > 1 ? `Enviar ${sent.length} pantallas a otro proyecto…` : 'Enviar la pantalla a otro proyecto…', disabled: !sent.length, run: ready(() => sendDialog(sent)) },
     { label: 'Dividir en proyectos…', disabled: !(state.docs.main?.tree.kids.get('').length > 1), run: ready(() => splitDialog(project)) },
     '-',

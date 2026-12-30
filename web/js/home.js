@@ -4,6 +4,7 @@ import { el, icon, menu, plural } from './dom.js';
 import { thumbnail } from './thumbs.js';
 import { addressOf, createProject, duplicateProject, eraseProject, renameProject, restoreProject, splitDialog, trashProject, when } from './projects.js';
 import { toasts } from './toast.js';
+import { openGuides } from './guides.js';
 
 const q = s => document.querySelector(s);
 const grid = q('#grid'), find = q('#find');
@@ -12,6 +13,7 @@ const cards = new Map(); // id -> { node, update }
 
 // ---------- bar ----------
 q('#theme').append(icon('theme'));
+q('#guides').addEventListener('click', openGuides);
 q('#new').prepend(icon('plus'));
 q('#new').addEventListener('click', createProject);
 const theme = q('#theme'), themes = window.bloodfgTheme;
