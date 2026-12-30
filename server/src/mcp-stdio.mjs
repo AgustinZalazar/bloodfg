@@ -63,7 +63,7 @@ const fields = {
 };
 // Strict objects: an invented field such as "color" is an error the AI can read, not ignored.
 const nodeInput = z.strictObject({
-  id: id.optional().describe('Short readable id, unique in the document, for example "login-card". Other nodes in this call use it as parent. Generated if missing'),
+  id: id.optional().describe('Short readable id, unique in the document, for example "price-list". Other nodes in this call use it as parent. Generated if missing'),
   type: z.enum(['frame', 'rect', 'ellipse', 'text']).describe('frame = container and the only type with children (cards, buttons, inputs, rows, screens); rect and ellipse = plain shapes; text'),
   parent: z.string().optional().describe('Id of the frame that contains it: an existing one or one listed earlier in this call. "" or missing = top level of the page'),
   index: z.number().int().min(0).optional().describe('Position among its siblings, 0 = first / at the back. Default: last / on top'),
@@ -135,7 +135,7 @@ tool('get_selection', 'Read the selection',
   });
 
 tool('inspect_layout', 'Check the result',
-  'Returns the computed layout as an indented tree (absolute x, y and final w, h in px) and warnings: content that overflows, siblings that overlap, empty texts, frames without auto-layout, default names. This is how you see your work: call it after creating or changing nodes, fix the warnings and call it again.',
+  'Returns the computed layout as an indented tree (absolute x, y and final w, h in px) and warnings: content that overflows or is cut off, texts glued to an edge, content that eats the padding or the gap, low contrast, texts that overlap, empty texts, frames without auto-layout, default names. This is how you see your work: call it after creating or changing nodes, fix the warnings and call it again.',
   { id: id.optional().describe('Only this node and what is inside it. Default: the whole page') }, { read: true },
   async ({ id: root }) => {
     const [doc, res] = await Promise.all([getDoc(), engine({ cmd: 'resolve', target: DRAFT })]);
@@ -152,7 +152,7 @@ tool('export_html', 'Export as HTML', 'Returns one frame as standalone HTML and 
 tool('create_nodes', 'Create nodes',
   `Creates one or many nodes in a single step. Send a whole screen or section at once: parents first, children after, linked with "id" and "parent". If one node is wrong nothing is created and the error says which one (counting from 0).
 Build with auto-layout: frames with layout "row" or "col", gap and padding, "fill" and "hug" sizes. A button is a row frame with align and justify "center" and a text inside.
-Example: {"nodes":[{"id":"card","type":"frame","name":"Profile card","w":360,"sizeH":"hug","layout":"col","gap":12,"padX":24,"padY":24,"radius":12,"fill":"#ffffff","stroke":"#e5e7eb"},{"type":"text","name":"Name","parent":"card","text":"Ana Torres","fontSize":20,"fontWeight":700},{"type":"text","name":"Bio","parent":"card","text":"Product designer in Madrid","sizeW":"fill","fill":"#6b7280"}]}`,
+Example (the structure, not a look to copy): {"nodes":[{"id":"stop","type":"frame","name":"Bus stop","w":360,"sizeH":"hug","layout":"col","gap":12,"padX":24,"padY":24,"fill":"$surface","stroke":"$border"},{"type":"text","name":"Stop name","parent":"stop","text":"Market square","fontSize":20,"fontWeight":700,"fill":"$text"},{"type":"text","name":"Next bus","parent":"stop","text":"Line 4 in 6 minutes","sizeW":"fill","fill":"$muted"}]}`,
   { nodes: z.array(nodeInput).min(1).max(500).describe('In drawing order: later siblings are placed after (in a row/col) or on top') }, {},
   async ({ nodes }) => {
     const { ids } = await apply(`Create ${nodes.length === 1 ? nodes[0].name ?? nodes[0].type : `${nodes.length} nodes`}`,
@@ -161,7 +161,7 @@ Example: {"nodes":[{"id":"card","type":"frame","name":"Profile card","w":360,"si
   });
 
 tool('update_nodes', 'Change nodes',
-  'Changes fields of existing nodes; the fields you leave out keep their value. All or nothing. To change the parent or the order use move_node; the type cannot change.\nExample: {"updates":[{"id":"title","set":{"text":"Welcome back","fontSize":28}},{"id":"card","set":{"gap":24}}]}',
+  'Changes fields of existing nodes; the fields you leave out keep their value. All or nothing. To change the parent or the order use move_node; the type cannot change.\nExample: {"updates":[{"id":"title","set":{"text":"Opening hours","fontSize":28}},{"id":"stop","set":{"gap":24}}]}',
   { updates: z.array(z.strictObject({ id, set: setInput.describe('Only the fields to change') })).min(1).max(500) }, {},
   async ({ updates }) => ({ updated: (await apply(`Update ${updates.length} node${updates.length === 1 ? '' : 's'}`, updates.map((/** @type {any} */ u) => ({ op: 'update', ...u })))).ids }));
 
@@ -192,7 +192,7 @@ tool('duplicate_node', 'Duplicate a node', 'Copies a node and everything inside 
   });
 
 tool('set_tokens', 'Define color tokens',
-  'Creates, changes or deletes named colors. Use them as "$name" in fill and stroke; changing a token recolors every node that uses it. Define them before the nodes that use them. Name them by role: bg, surface, border, text, muted, primary, on-primary.\nExample: {"set":[{"name":"primary","value":"#4f46e5"},{"name":"on-primary","value":"#ffffff"}]}',
+  'Creates, changes or deletes named colors. Use them as "$name" in fill and stroke; changing a token recolors every node that uses it. Define them before the nodes that use them. Name them by role: bg, surface, border, text, muted, primary, on-primary. Choose the values from the subject of the request, the neutrals too, and check that text reaches 4.5:1 on its background.\nFormat: {"set":[{"name":"<role>","value":"#rrggbb"},{"name":"<another role>","value":"#rrggbb"}]}',
   {
     set: z.array(z.strictObject({ name: z.string().min(1).max(64).describe('Without "$"'), value: z.string().describe('"#rrggbb" or "#rrggbbaa"') })).max(200).optional(),
     delete: z.array(z.string()).max(200).optional().describe('Names to delete. A token in use cannot be deleted'),
