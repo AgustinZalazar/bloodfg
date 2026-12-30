@@ -392,6 +392,7 @@ textarea.text-edit, textarea.text-edit:focus, textarea.text-edit:hover {
 
 .entry { overflow-wrap: anywhere; user-select: text; animation: rise var(--calm) var(--ease); }
 .entry .body { white-space: pre-wrap; }
+.entry .body strong { font-weight: 700; }
 .entry b { display: block; margin-bottom: 2px; font-size: var(--t-small); font-weight: 600; }
 .entry.user { margin: 4px 0 2px 20px; padding: 9px 12px 10px; background: var(--sheet); border-radius: 12px 12px 3px 12px; box-shadow: var(--rest); }
 .entry.user b { color: var(--hand); }

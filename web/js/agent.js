@@ -189,7 +189,7 @@ function thread() {
   else if (shownCount === 0) $.log.replaceChildren();
   t.items.forEach((it, i) => {
     if (i < shownCount - 1) return;
-    if (i === shownCount - 1) { const n = $.log.querySelector(`[data-i="${i}"] .body`); if (n && n.textContent !== it.text) n.textContent = it.text; return; }
+    if (i === shownCount - 1) { const n = $.log.querySelector(`[data-i="${i}"] .body`); if (n && it.k === 'text') n.replaceChildren(...rich(it.text)); else if (n && n.textContent !== it.text) n.textContent = it.text; return; }
     $.log.append(entry(it, i));
   });
   shownCount = t.items.length;
@@ -203,10 +203,12 @@ const VERB = {
   get_document: 'Lee el documento', get_selection: 'Lee la selección', create_nodes: 'Crea', update_nodes: 'Cambia', move_node: 'Mueve',
   delete_nodes: 'Quita', duplicate_node: 'Duplica', set_tokens: 'Ajusta tokens', inspect_layout: 'Comprueba el resultado', view_design: 'Mira el diseño', list_images: 'Mira tus imágenes', export_html: 'Exporta',
 };
+/** Agents answer with light markdown: bold and code are shown, anything else stays as text. */
+const rich = s => s.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).map(p => (/^\*\*[^*]+\*\*$/.test(p) ? el('strong', {}, p.slice(2, -2)) : /^`[^`]+`$/.test(p) ? el('code', {}, p.slice(1, -1)) : p));
 function entry(it, i) {
   const who = { user: 'Tú', text: talk(shownTalk).provider || 'Agente' }[it.k];
   const verb = it.k === 'tool' && (VERB[it.name.split('__').at(-1)] || it.name);
-  return el('div', { class: `entry ${it.k}`, 'data-i': i }, who && el('b', {}, who), verb && el('span', { class: 'verb' }, verb), el('span', { class: 'body' }, it.text));
+  return el('div', { class: `entry ${it.k}`, 'data-i': i }, who && el('b', {}, who), verb && el('span', { class: 'verb' }, verb), el('span', { class: 'body' }, it.k === 'text' ? rich(it.text) : it.text));
 }
 
 /** One line that always says what the agent is doing, and for how long. */
