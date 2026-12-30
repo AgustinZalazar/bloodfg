@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { crashAt, engines, open, tmp } from './helpers.mjs';
 import { encode } from './png.mjs';
@@ -205,4 +206,20 @@ test('a thumbnail belongs to one state of the document', t => {
   disk.saveThumb(id, now, webp);
   const files = fs.readdirSync(path.join(dir, 'projects', id)).filter(f => f.startsWith('thumb')); assert.deepEqual(files, [`thumb-${now}.webp`]);
   const read = new Projects(dir); read.open(); assert.equal(read.get(id).thumb, now);
+});
+
+test('projects of another folder are copied once, and nothing changes there', t => {
+  const other = tmp(), mine = tmp(), single = tmp(), work = start(t, mine);
+  t.after(() => { for (const d of [other, mine, single]) fs.rmSync(d, { recursive: true, force: true }); });
+  const theirs = new Projects(path.join(other, 'data')); theirs.open();
+  const a = theirs.create('Uno'), b = theirs.create('Dos'), gone = theirs.create('Tirado');
+  theirs.set(gone.id, { trashed: 5 }); fs.mkdirSync(path.join(theirs.path(a.id), 'assets')); fs.writeFileSync(path.join(theirs.path(a.id), 'assets', 'x.png'), 'abc');
+  const before = fs.readFileSync(path.join(theirs.path(a.id), 'document.json'), 'utf8');
+  assert.deepEqual(work.disk.bring(other).map(e => e.name).sort(), ['Dos', 'Uno'], 'the folder that holds "data" also works');
+  assert.equal(fs.readFileSync(path.join(work.disk.path(a.id), 'assets', 'x.png'), 'utf8'), 'abc');
+  assert.ok(Math.abs(work.disk.get(a.id).modified - theirs.get(a.id).modified) < 2); assert.equal(work.use(b.id).name, 'Dos');
+  assert.deepEqual(work.disk.bring(path.join(other, 'data')), [], 'only once'); assert.deepEqual(work.disk.bring(mine), []); assert.deepEqual(work.disk.bring(os.tmpdir()), []);
+  assert.equal(fs.readFileSync(path.join(theirs.path(a.id), 'document.json'), 'utf8'), before);
+  fs.writeFileSync(path.join(single, 'document.json'), before);
+  assert.deepEqual(work.disk.bring(single).map(e => e.name), ['Mi documento']); assert.ok(fs.existsSync(path.join(single, 'document.json')));
 });

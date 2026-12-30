@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { fail } from './engine.mjs';
-import { execShort, findCommand, guardRun, killTree, start } from './proc.mjs';
+import { NODE, execShort, findCommand, guardRun, killTree, start } from './proc.mjs';
 import { DESIGN_GUIDE } from './design-guide.mjs';
 import { shortName, summarize } from './summary.mjs';
 import { readerFor } from './live.mjs';
@@ -240,7 +240,7 @@ export class AgentManager {
     try {
       const { args, env } = a.command({
         model, resume: conv.session || undefined, system: DESIGN_GUIDE, keep: !!a.say,
-        mcp: { command: process.execPath, args: [MCP_SCRIPT], env: { BLOODFG_URL: this.o.url(), BLOODFG_TOKEN: token, BLOODFG_DRAFT: draft } },
+        mcp: { command: NODE.file, args: [MCP_SCRIPT], env: { ...NODE.env, BLOODFG_URL: this.o.url(), BLOODFG_TOKEN: token, BLOODFG_DRAFT: draft } },
         file: (name, content) => { const f = path.join(priv, name); fs.writeFileSync(f, content, { mode: 0o600 }); return f; },
       });
       const proc = w.child = child = start(cmd, args, { cwd: path.join(conv.dir, 'work'), env });

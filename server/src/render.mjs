@@ -68,9 +68,61 @@ export function tilesFor(b) {
   return Array.from({ length: count }, (_, i) => ({ x: b.x, y: b.y + i * h, w: b.w, h, scale }));
 }
 
+/**
+ * A browser that takes commands of the DevTools protocol.
+ * @typedef {object} Link
+ * @property {boolean} [isPage] it is already one page, not a whole browser
+ * @property {(message: any) => void} send
+ * @property {(message: any) => void} onmessage set by whoever uses it
+ * @property {(why: string) => void} onclose set by whoever uses it
+ * @property {() => Promise<void>} close
+ */
+
+/** Starts an installed Chrome or Edge. @returns {Promise<Link>} */
+async function installedBrowser() {
+  const exe = findBrowser();
+  if (!exe) throw new RenderError('No picture: neither Chrome nor Edge was found on this computer. Rely on inspect_layout instead and do not call view_design again.');
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'bloodfg-view-'));
+  // A pipe instead of a debugging port: no other program can reach this browser.
+  const child = spawn(exe, [
+    '--headless=new', '--remote-debugging-pipe', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
+    '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-default-apps',
+    '--mute-audio', '--host-resolver-rules=MAP * ~NOTFOUND', 'about:blank',
+  ], { env: childEnv(), stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' });
+  if (child.pid) guardRun(child);
+  const input = /** @type {import('node:stream').Writable} */ (child.stdio[3]), output = /** @type {import('node:stream').Readable} */ (child.stdio[4]);
+  input.on('error', () => {});
+  output.on('error', () => {});
+  /** @type {Link} */
+  const link = {
+    onmessage: () => {}, onclose: () => {},
+    send: m => { input.write(JSON.stringify(m) + '\0'); },
+    async close() {
+      const exited = child.pid && child.exitCode === null ? new Promise(r => child.once('exit', r)) : null;
+      killTree(child);
+      if (exited) await Promise.race([exited, new Promise(r => setTimeout(r, 3000))]);
+      await fs.promises.rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }).catch(() => {});
+    },
+  };
+  /** @type {Buffer[]} */
+  let parts = [];
+  output.on('data', (/** @type {Buffer} */ d) => {
+    for (let at; (at = d.indexOf(0)) >= 0; d = d.subarray(at + 1)) {
+      parts.push(d.subarray(0, at));
+      link.onmessage(JSON.parse(Buffer.concat(parts).toString('utf8')));
+      parts = [];
+    }
+    if (d.length) parts.push(d);
+  });
+  child.on('error', e => link.onclose(`could not start (${e.message})`));
+  child.on('exit', () => link.onclose('closed unexpectedly'));
+  return link;
+}
+
 export class DesignRenderer {
-  /** @param {string} webDir @param {(id: string, project: string) => { type: string, body: Buffer } | null} [image] reads a picture of a project */
-  constructor(webDir, image = () => null) {
+  /** @param {string} webDir @param {(id: string, project: string) => { type: string, body: Buffer } | null} [image] reads a picture of a project @param {() => Promise<Link>} [connect] */
+  constructor(webDir, image = () => null, connect = installedBrowser) {
+    this.connect = connect;
     this.webDir = webDir;
     this.image = image;
     /** @type {Promise<Page> | null} */
@@ -103,7 +155,7 @@ export class DesignRenderer {
     if (!(box.w >= 1 && box.h >= 1)) throw new RenderError(`"${id}" has no size (${box.w}x${box.h}). Fix its size first.`);
     clearTimeout(this.idle);
     try {
-      this.page ??= Page.open(this.webDir, this.image);
+      this.page ??= this.connect().then(link => Page.open(link, this.webDir, this.image));
       const page = await this.page;
       let tiles = tilesFor(box);
       for (let round = 0; ; round++) {
@@ -133,48 +185,25 @@ export class DesignRenderer {
 }
 
 class Page {
-  /** @param {string} webDir @param {DesignRenderer['image']} image */
-  static async open(webDir, image) {
-    const exe = findBrowser();
-    if (!exe) throw new RenderError('No picture: neither Chrome nor Edge was found on this computer. Rely on inspect_layout instead and do not call view_design again.');
-    const page = new Page(exe, webDir, image);
+  /** @param {Link} link @param {string} webDir @param {DesignRenderer['image']} image */
+  static async open(link, webDir, image) {
+    const page = new Page(link, webDir, image);
     try { await page.start(); } catch (e) { await page.close(); throw e; }
     return page;
   }
 
-  /** @param {string} exe @param {string} webDir @param {DesignRenderer['image']} image */
-  constructor(exe, webDir, image) {
+  /** @param {Link} link @param {string} webDir @param {DesignRenderer['image']} image */
+  constructor(link, webDir, image) {
+    this.link = link;
     this.webDir = webDir;
     this.image = image;
-    this.profile = fs.mkdtempSync(path.join(os.tmpdir(), 'bloodfg-view-'));
-    // A pipe instead of a debugging port: no other program can reach this browser.
-    this.child = spawn(exe, [
-      '--headless=new', '--remote-debugging-pipe', `--user-data-dir=${this.profile}`, '--no-first-run', '--no-default-browser-check',
-      '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-default-apps',
-      '--mute-audio', '--host-resolver-rules=MAP * ~NOTFOUND', 'about:blank',
-    ], { env: childEnv(), stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' });
-    if (this.child.pid) guardRun(this.child);
     /** @type {Map<number, { resolve: (r: any) => void, reject: (e: Error) => void, timer: NodeJS.Timeout }>} */
     this.waiting = new Map();
     this.id = 0;
     this.session = '';
     this.gone = '';
-    const input = /** @type {import('node:stream').Writable} */ (this.child.stdio[3]), output = /** @type {import('node:stream').Readable} */ (this.child.stdio[4]);
-    this.input = input;
-    input.on('error', () => {});
-    output.on('error', () => {});
-    /** @type {Buffer[]} */
-    let parts = [];
-    output.on('data', (/** @type {Buffer} */ d) => {
-      for (let at; (at = d.indexOf(0)) >= 0; d = d.subarray(at + 1)) {
-        parts.push(d.subarray(0, at));
-        this.message(JSON.parse(Buffer.concat(parts).toString('utf8')));
-        parts = [];
-      }
-      if (d.length) parts.push(d);
-    });
-    this.child.on('error', e => this.fail(`could not start (${e.message})`));
-    this.child.on('exit', () => this.fail('closed unexpectedly'));
+    link.onmessage = m => this.message(m);
+    link.onclose = why => this.fail(why);
   }
 
   /** @param {string} why */
@@ -202,7 +231,7 @@ class Page {
       const id = ++this.id;
       const timer = setTimeout(() => this.fail('took too long'), TIMEOUT_MS);
       this.waiting.set(id, { resolve, reject, timer });
-      this.input.write(JSON.stringify({ id, method, params, ...(this.session && { sessionId: this.session }) }) + '\0');
+      this.link.send({ id, method, params, ...(this.session && { sessionId: this.session }) });
     });
   }
 
@@ -221,8 +250,10 @@ class Page {
   }
 
   async start() {
-    const { targetId } = await this.send('Target.createTarget', { url: 'about:blank' });
-    this.session = (await this.send('Target.attachToTarget', { targetId, flatten: true })).sessionId;
+    if (!this.link.isPage) {
+      const { targetId } = await this.send('Target.createTarget', { url: 'about:blank' });
+      this.session = (await this.send('Target.attachToTarget', { targetId, flatten: true })).sessionId;
+    }
     await this.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
     await this.send('Page.enable');
     await this.send('Page.navigate', { url: `${ORIGIN}/` });
@@ -250,9 +281,6 @@ class Page {
 
   async close() {
     this.fail('was closed');
-    const exited = this.child.pid && this.child.exitCode === null ? new Promise(r => this.child.once('exit', r)) : null;
-    killTree(this.child);
-    if (exited) await Promise.race([exited, new Promise(r => setTimeout(r, 3000))]);
-    await fs.promises.rm(this.profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }).catch(() => {});
+    await this.link.close();
   }
 }

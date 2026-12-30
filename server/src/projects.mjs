@@ -136,6 +136,26 @@ export class Projects {
     });
   }
 
+  /**
+   * Copies the projects of another data folder that are not here yet. Nothing changes there.
+   * @param {string} from the folder, or the one that holds it as "data" @returns {Entry[]}
+   */
+  bring(from) {
+    const data = [from, path.join(from, 'data')].find(d => ['projects', 'document.json'].some(f => fs.existsSync(path.join(d, f))));
+    if (!data || path.resolve(data) === path.dirname(path.resolve(this.dir))) return [];
+    const there = path.join(data, 'projects');
+    if (!fs.existsSync(there)) return [this.create('Mi documento', null, to => copyProject(data, to))]; // from before there were projects
+    const out = [];
+    for (const id of fs.readdirSync(there)) {
+      if (!ID.test(id) || this.entries.has(id) || !fs.existsSync(path.join(there, id, 'document.json'))) continue;
+      const source = new Projects(data);
+      source.read(id);
+      const e = source.entries.get(id);
+      if (e && !e.trashed) out.push(this.create(e.name, null, to => copyProject(path.join(there, id), to), { id, created: e.created, from: e.from }));
+    }
+    return out;
+  }
+
   /** Changes a field, on disk first. @param {string} id @param {{ name?: string, trashed?: number }} change */
   set(id, change) {
     const e = this.get(id);
@@ -180,6 +200,14 @@ export class Projects {
 
 /** @param {Entry} e */
 const metaOf = ({ name, created, trashed, from }) => JSON.stringify({ version: 1, name, created, ...(trashed && { trashed }), ...(from && { from }) }, null, 1);
+
+/** @param {string} from @param {string} to */
+function copyProject(from, to) {
+  const a = path.join(from, 'document.json'), b = path.join(to, 'document.json'), { atime, mtime } = fs.statSync(a);
+  fs.copyFileSync(a, b);
+  fs.utimesSync(b, atime, mtime);
+  copyFolder(path.join(from, 'assets'), path.join(to, 'assets'));
+}
 
 /** Files of one folder, checked. @param {string} from @param {string} to */
 export function copyFolder(from, to) {

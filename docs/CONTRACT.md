@@ -212,3 +212,13 @@ Any other MCP client can connect too: `npm run mcp-config -- "<project name or i
 
 MCP tools: `get_document`, `get_selection`, `create_nodes`, `update_nodes`, `move_node`, `delete_nodes`, `duplicate_node`, `set_tokens`, `inspect_layout` (compact resolved tree plus warnings: overflow, overlaps, empty or cut text, text at an edge, padding eaten, low contrast), `export_html`, `view_design` (PNG of a frame or the page), `list_images` (the person's images, with thumbnails), `create_instances`, `make_components` (existing pieces become components and instances, through `convert`; compares the resolved layout before and after and reports what was refused), `edit_components` (swap, reset, detach, variants, properties).
 In what the AI reads, a layer of an instance whose source is in the same list only shows its overrides.
+
+## 6. Desktop app
+
+`desktop/main.mjs` (Electron) runs the same server inside its main process and shows the same pages. The pages have no Node, no preload and cannot leave the server's address; other links open in the system's browser.
+
+- Port 4327, or a free one if it is taken; `npm start` keeps 4317. Data in `<userData>/data`. The two never share a data folder: "Traer proyectos de otra carpeta" copies (`Projects.bring`).
+- The server's own scripts (MCP server, guard) run with the app as Node: `NODE` in `server/src/proc.mjs` sets `ELECTRON_RUN_AS_NODE`.
+- `view_design` draws in a hidden window (`desktop/link.mjs`) through the same `Link` as an installed Chrome.
+- `desktop/path.mjs` completes PATH with that of the person's shell, so that the AI programs are found.
+- `bloodfg --self-check=<file>` tries the packaged app with temporary data: editor, tools, picture and which AIs there are. The exit code is 0 when all of it works.

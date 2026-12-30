@@ -1,0 +1,67 @@
+# Builds the installers on each system and opens the packaged app there. They stay as files of the run.
+name: Instaladores
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [desktop/**, server/src/**, electron-builder.yml, package.json, package-lock.json, .github/workflows/instaladores.yml]
+permissions:
+  contents: read
+concurrency:
+  group: instaladores-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows, args: --win }
+          - { os: ubuntu-24.04, name: linux, args: --linux }
+          - { os: macos-15, name: mac, args: --mac --arm64 --x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist -- ${{ matrix.args }}
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
+      - name: Install it and open it (Windows)
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: |
+          Start-Process -Wait (Get-Item dist/*.exe).FullName -ArgumentList '/S'
+          $p = Start-Process -Wait -PassThru "$env:LOCALAPPDATA/Programs/bloodfg/bloodfg.exe" -ArgumentList "--self-check=$pwd/check.json"
+          Get-Content check.json
+          exit $p.ExitCode
+      - name: Install it and open it (Linux)
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb ./dist/*.deb
+          code=0
+          xvfb-run -a bloodfg --self-check="$PWD/check-deb.json" || code=1
+          chmod +x dist/*.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a dist/*.AppImage --self-check="$PWD/check-appimage.json" || code=1
+          cat check-*.json; exit $code
+      - name: Install it and open it (Mac)
+        if: matrix.name == 'mac'
+        run: |
+          hdiutil attach -nobrowse -quiet -mountpoint /tmp/bloodfg-dmg dist/*-arm64.dmg
+          cp -R /tmp/bloodfg-dmg/bloodfg.app /Applications/ && hdiutil detach -quiet /tmp/bloodfg-dmg
+          codesign --verify --deep --strict /Applications/bloodfg.app
+          code=0; /Applications/bloodfg.app/Contents/MacOS/bloodfg --self-check="$PWD/check.json" || code=1
+          cat check.json; exit $code
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bloodfg-${{ matrix.name }}
+          path: |
+            dist/*.exe
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.dmg
+          if-no-files-found: error

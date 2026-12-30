@@ -1,0 +1,42 @@
+# The installers: `npm run dist` makes those of this system in dist/.
+appId: org.bloodfg.app
+productName: bloodfg
+directories: { output: dist, buildResources: desktop/build }
+# The server starts scripts of its own as separate programs, and those need to be real files.
+asar: false
+npmRebuild: false
+files:
+  - desktop/*.mjs
+  - server/src/**
+  - web/**
+  - "!web/test"
+  - engine/dist/engine.wasm
+  - licenses/**
+  - LICENSE
+  - package.json
+artifactName: bloodfg-${version}-${os}-${arch}.${ext}
+electronLanguages: [es, es-419, en-US]
+electronFuses:
+  runAsNode: true # the tools of the AI and the guard of its processes run on it
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  resetAdHocDarwinSignature: true
+win:
+  target: nsis
+  icon: desktop/build/icon.png
+nsis:
+  oneClick: true
+  perMachine: false
+  deleteAppDataOnUninstall: false
+mac:
+  target: dmg
+  icon: desktop/build/icon-mac.png
+  category: public.app-category.graphics-design
+  identity: "-" # signed only for this computer: Apple's signature needs a paid account
+  hardenedRuntime: false
+linux:
+  target: [AppImage, deb]
+  icon: desktop/build/icon.png
+  category: Graphics
+  maintainer: AgustinZalazar <AgustinZalazar@users.noreply.github.com>
+  synopsis: Editor de diseño para trabajar con una IA

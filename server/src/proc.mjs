@@ -5,12 +5,14 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const WIN = process.platform === 'win32';
+/** This same program as Node: inside the desktop app it is Electron, which has to be told. */
+export const NODE = { file: process.execPath, env: /** @type {Record<string, string>} */ (process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) };
 
 /**
  * Finds a command in PATH as something spawn can run directly. npm installs a .cmd shim on
  * Windows; running that needs cmd.exe, so the program it points to is read out of it.
  * @param {string} name @param {NodeJS.ProcessEnv} [env]
- * @returns {{ file: string, args: string[] } | null}
+ * @returns {{ file: string, args: string[], env?: Record<string, string> } | null}
  */
 export function findCommand(name, env = process.env) {
   for (const raw of (env.PATH ?? env.Path ?? '').split(path.delimiter)) {
@@ -27,7 +29,7 @@ export function findCommand(name, env = process.env) {
     const targets = [...shim.matchAll(/"%(?:~dp0|dp0%)\\?([^"%]+\.(?:exe|js|cjs|mjs))"/gi)]
       .map(m => path.join(dir, m[1])).filter(f => path.basename(f).toLowerCase() !== 'node.exe' && fs.existsSync(f));
     const file = targets.at(-1);
-    if (file) return /\.exe$/i.test(file) ? { file, args: [] } : { file: process.execPath, args: [file] };
+    if (file) return /\.exe$/i.test(file) ? { file, args: [] } : { file: NODE.file, args: [file], env: NODE.env };
   }
   return null;
 }
@@ -57,10 +59,10 @@ export function execShort(cmd, args, timeoutMs = 20_000) {
   });
 }
 
-/** @param {{ file: string, args: string[] }} cmd @param {string[]} args @param {{ cwd?: string, env?: Record<string, string> }} o */
+/** @param {{ file: string, args: string[], env?: Record<string, string> }} cmd @param {string[]} args @param {{ cwd?: string, env?: Record<string, string> }} o */
 export function start(cmd, args, { cwd, env = {} }) {
   const child = spawn(cmd.file, [...cmd.args, ...args], {
-    cwd, env: { ...childEnv(), ...env }, stdio: ['pipe', 'pipe', 'pipe'], shell: false, windowsHide: true,
+    cwd, env: { ...childEnv(), ...cmd.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'], shell: false, windowsHide: true,
     detached: !WIN, // its own process group, which is what killTree stops
   });
   child.stdin.on('error', () => {}); // it may exit before reading everything
@@ -92,7 +94,7 @@ let guard = null;
  */
 export function guardRun(child) {
   if (!guard) {
-    guard = spawn(process.execPath, [fileURLToPath(new URL('./guard.mjs', import.meta.url))], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true, detached: !WIN });
+    guard = spawn(NODE.file, [fileURLToPath(new URL('./guard.mjs', import.meta.url))], { env: { ...process.env, ...NODE.env }, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true, detached: !WIN });
     guard.on('error', () => {});
     guard.on('exit', () => { guard = null; });
     guard.stdin?.on('error', () => {});

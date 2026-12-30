@@ -29,6 +29,7 @@ const AGENT_COMMANDS = { apply: 'target', doc: 'target', resolve: 'target', expo
  * @param {string} [o.webDir]
  * @param {() => import('./engine.mjs').RawEngine} [o.createEngine] tests only; the default is engine/dist/engine.wasm
  * @param {import('./adapters.mjs').Adapter[]} [o.adapters]
+ * @param {() => Promise<import('./render.mjs').Link>} [o.connect] the browser that draws the pictures for the AIs; the default is an installed one
  * @param {number} [o.runTimeoutMs]
  * @param {number} [o.idleMs] how long an AI that finished waits for the next request
  * @param {number} [o.closeMs] how long an open project that nobody uses waits
@@ -56,7 +57,7 @@ export async function startServer(o = {}) {
     tell: msg => broadcast(msg),
     watching: id => [...pages.values()].filter(x => x === id).length,
   });
-  const renderer = new DesignRenderer(webDir, (id, project) => work.rooms.get(project)?.assets.read(id) ?? null);
+  const renderer = new DesignRenderer(webDir, (id, project) => work.rooms.get(project)?.assets.read(id) ?? null, o.connect);
 
   // ---- access checks ------------------------------------------------------------------
   const hosts = () => [`127.0.0.1:${port}`, `localhost:${port}`];

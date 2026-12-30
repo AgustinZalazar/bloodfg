@@ -2,9 +2,23 @@
 
 Editor de diseño experimental donde tú y una IA editan el mismo documento. El motor está escrito en [Blood](https://blood-lang.org/) y corre como WebAssembly.
 
-## Abrirlo
+## Instalarlo
 
-    npm install   # solo la primera vez en otra máquina
+Hay app para Windows (`.exe`), Linux (`.AppImage` y `.deb`) y Mac (`.dmg`, Apple Silicon e Intel). No necesita Node ni Chrome. Para pedirle cosas a la IA hace falta Claude Code instalado y con la sesión iniciada.
+
+Las apps no están firmadas, así que el sistema avisa la primera vez:
+
+- **Windows:** «Más información» y luego «Ejecutar de todas formas».
+- **Mac:** ábrela una vez y después ve a Ajustes del Sistema, Privacidad y seguridad, «Abrir igualmente».
+- **Linux:** al `.AppImage` dale permiso de ejecución.
+
+La app guarda sus proyectos en una carpeta propia. Para copiar los de otra, usa «Archivo», «Traer proyectos de otra carpeta…» (en Windows y Linux, el menú aparece con Alt).
+
+Para crear los instaladores de tu sistema: `npm install` y `npm run dist`; quedan en `dist/`. El flujo «Instaladores» de GitHub Actions crea los de los tres.
+
+## Abrirlo sin instalar
+
+    npm install --omit=dev   # solo la primera vez en otra máquina
     npm start
 
 Abre http://127.0.0.1:4317 y elige o crea un proyecto.
@@ -30,7 +44,9 @@ La IA trabaja en un borrador; el original no cambia hasta que lo aceptas.
 
 ## Desarrollo
 
+    npm install                 # también lo necesario para desarrollar
     npm test                    # servidor y lógica del editor
+    npm run app                 # la app de escritorio sin empaquetar
     node web/test/browser.mjs   # editor en Chrome sin ventana
     sh engine/build.sh          # compila y prueba el motor (Git Bash)
 
