@@ -104,6 +104,7 @@ the browser gets it in a `SameSite=Strict; HttpOnly` cookie with the page; agent
 
 HTTP:
 - `POST /api/engine`: an engine command, returns its response. A Bearer caller has a session token bound to a draft: it may only `apply`, `doc`, `resolve`, `draft_diff` and `export_html` on that draft; the server enforces it.
+- `POST /api/selection`, Bearer only: `{"ok":true,"ids":[...]}`, what the person had selected when they sent the current request.
 - `POST /api/render` `{"id"?}`, Bearer only: pictures of the session's draft, `{"ok":true,"images":[{"x","y","w","h","scale","png"}]}` (`png` in base64, page coordinates, at most 3 pictures of 1400x1500 and 3.5 MB together). Errors: `unknown_node`, `no_picture` (no Chrome or Edge, nothing to see, or it failed). An installed Chrome or Edge without a window, with a temporary profile, runs the editor's `web/js/render.js`; content enters as data painted on a canvas and the page has no network. `BLOODFG_BROWSER` chooses another browser.
 - Images. `POST /api/images` from the editor page (cookie and Origin; the body is the file, `x-name` its name URI-encoded): `{"ok":true,"id","name","ext","w","h","bytes"}`, or `bad_value` (not PNG, JPEG or WebP by its bytes) or `limit` (10 MB, 10000 px per side, 40 megapixels; 500 images or 500 MB in all). Files are kept in `data/assets/<id>.<ext>`, the id being a hash of the content; nothing deletes them. The page writes every picture again as WebP of at most 2400 px before sending it, which also drops the metadata of photos. The same URL with a Bearer token returns what the AI may use: `{"ok":true,"images":[{"id","name","w","h"}],"picture"}` (the newest 24, `picture` = PNG sheet in base64, or `""`). An agent's `apply` with an unknown `image` is `bad_value`.
 - `GET /assets/<id>`: the image, only with the cookie of the page.
@@ -115,6 +116,7 @@ Web to server:
 - `{"t":"cmd","rid":n,"req":{engine command}}`
 - `{"t":"agents","rid":n}`
 - `{"t":"agent_run","rid":n,"provider":"claude","model":""?,"prompt":"...","selection":["id"],"draft":"id"?}` (`draft` continues that draft and conversation)
+- `{"t":"agent_warm","rid":n,"provider","model"?,"draft"?}`: the person is about to ask. Starts the CLI if it can stay open; sends nothing to the model, answers `{"ok":true}` at once and never fails
 - `{"t":"agent_stop","rid":n,"run":"id"}`
 
 Server to web:
@@ -134,6 +136,8 @@ The server launches the official CLI, already signed in by the user. It never re
 For each run it removes API key variables from the child's environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`...) so that the subscription is used.
 
 Each run: new draft, session token, empty temporary folder as cwd, only the bloodfg MCP server, no file or shell tools wherever the CLI allows it.
+A CLI whose adapter has `say` stays open between the requests of a draft (5 minutes idle, 3 waiting at most) and is started ahead with `agent_warm`; its process and session token end together. Stopping, an error, another model or closing the draft end the process; the next request resumes the conversation.
+The request carries the selected nodes, or the ones it names, plus the top-level frames and the tokens (`server/src/context.mjs`). `get_document` without `id` returns an outline above 150 nodes.
 Any other MCP client can connect too: `npm run mcp-config` prints the configuration and creates a draft for it.
 
 MCP tools: `get_document`, `get_selection`, `create_nodes`, `update_nodes`, `move_node`, `delete_nodes`, `duplicate_node`, `set_tokens`, `inspect_layout` (compact resolved tree plus warnings: overflow, overlaps, empty or cut text, text at an edge, padding eaten, low contrast), `export_html`, `view_design` (PNG of a frame or the page), `list_images` (the person's images, with thumbnails).

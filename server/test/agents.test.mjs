@@ -8,6 +8,7 @@ import { alive, client, gone, here, serve, tmp } from './helpers.mjs';
 import { childEnv, findCommand } from '../src/proc.mjs';
 import { loadAdapters } from '../src/adapters.mjs';
 import { shortName, summarize } from '../src/summary.mjs';
+import { describe, outline } from '../src/context.mjs';
 import { ListReader, LivePreview } from '../src/live.mjs';
 import { EngineHost, loadWasmEngine } from '../src/engine.mjs';
 
@@ -27,7 +28,7 @@ export const adapter = {
   id: 'fake', name: 'Fake AI', bin: 'fakeai', loginHint: 'fakeai login', models: ['m1'], tested: true,
   checkLogin: async exec => (await exec(['login-status', signedOut])).code ? 'Fake AI is signed out.' : '',
   command: ({ model, resume, mcp, file }) => ({ args: ['--mcp', file('mcp.json', JSON.stringify({ mcpServers: { bloodfg: mcp } })), ...(model ? ['--model', model] : []), ...(resume ? ['--resume', resume] : [])] }),
-  parse: m => ({ session: [{ session: m.id }], text: [{ text: m.text }], tool: [{ tool: m.tool, input: m.input }], done: [{ done: true }], phase: [{ phase: m.phase }], writing: [{ writing: m.tool }], json: [{ json: m.json }], written: [{ written: true }] })[m.kind] ?? [],
+  parse: m => ({ session: [{ session: m.id }], text: [{ text: m.text }], tool: [{ tool: m.tool, input: m.input }], done: [{ done: true }], error: [{ error: m.error }], phase: [{ phase: m.phase }], writing: [{ writing: m.tool }], json: [{ json: m.json }], written: [{ written: true }] })[m.kind] ?? [],
 };
 const setup = async (t, o) => { const app = await serve(t, { adapters: [adapter], ...o }); return { app, c: await client(t, app) }; };
 const run = (c, prompt, more) => c.send({ t: 'agent_run', provider: 'fake', prompt, ...more });
@@ -105,7 +106,7 @@ test('clean environment, prompt by stdin, empty folder, and resume on the same d
   const r = await run(c, evil, { model: 'm1', selection: ['a', 'b'] });
   await c.ended(r.run);
   const info = JSON.parse(texts(c, r.run)[0]);
-  assert.ok(info.prompt.startsWith(evil)); assert.match(info.prompt, /2 node\(s\) selected/);
+  assert.ok(info.prompt.startsWith(evil)); assert.match(info.prompt, /The document is empty/);
   assert.deepEqual(info.files, []);
   assert.ok(info.cwd.startsWith(fs.realpathSync(os.tmpdir())) || info.cwd.includes('bloodfg-'));
   assert.ok(!info.args.join(' ').includes('calc'));
@@ -120,6 +121,57 @@ test('clean environment, prompt by stdin, empty folder, and resume on the same d
   await c.cmd({ cmd: 'draft_discard', id: r.draft });
   await new Promise(x => setTimeout(x, 500));
   assert.equal(fs.existsSync(info.cwd), false, 'temporary folder removed');
+});
+
+const keeper = { ...adapter, id: 'keeper', say: p => JSON.stringify(p), command: i => { const c = adapter.command(i); return { args: [...c.args, '--keep'] }; } };
+const ask = async (c, prompt, more) => { const r = await run(c, prompt, { provider: 'keeper', ...more }); assert.ok(r.ok, JSON.stringify(r)); const m = await c.until(m => m.run === r.run && m.ev?.k === 'text'); return { ...r, info: JSON.parse(m.ev.text) }; };
+
+test('a CLI that can stay open is ready before the request and serves the next ones', async t => {
+  const { app, c } = await setup(t, { adapters: [keeper] });
+  const warm = more => c.send({ t: 'agent_warm', provider: 'keeper', ...more });
+  assert.equal((await warm()).ok, true); await warm(); // twice: still one
+  assert.deepEqual((await c.cmd({ cmd: 'draft_list' })).drafts, [], 'getting ready leaves no draft');
+  const a = await ask(c, 'one');
+  assert.deepEqual((await c.ended(a.run)).ev, { k: 'done' });
+  assert.equal(a.info.args[a.info.args.indexOf('--mcp') + 1].includes('bloodfg-'), true);
+  await warm({ draft: a.draft });
+  const b = await ask(c, 'two', { draft: a.draft }); await c.ended(b.run);
+  assert.deepEqual([b.info.pid, b.info.n], [a.info.pid, 2], 'the same process');
+  const other = await ask(c, 'three', { draft: a.draft, model: 'm1' }); await c.ended(other.run);
+  assert.notEqual(other.info.pid, a.info.pid); assert.ok(other.info.args.includes('--resume'), 'another model goes on with the conversation');
+  assert.ok(await gone([a.info.pid]));
+  const h = await ask(c, 'hang', { draft: a.draft, model: 'm1' });
+  await c.send({ t: 'agent_stop', run: h.run }); assert.deepEqual((await c.ended(h.run)).ev, { k: 'error', message: 'Stopped.' });
+  assert.ok(await gone([h.info.pid]), 'stopping ends the process');
+  const bad = await ask(c, 'refuse', { draft: a.draft }); assert.match((await c.ended(bad.run)).ev.message, /no more quota/); assert.ok(await gone([bad.info.pid]));
+  const last = await ask(c, 'four', { draft: a.draft }); await c.ended(last.run); assert.ok(alive(last.info.pid));
+  await c.cmd({ cmd: 'draft_discard', id: a.draft }); assert.ok(await gone([last.info.pid]), 'discarding ends the process');
+  const left = await ask(c, 'five'); await c.ended(left.run); await warm();
+  const folder = path.dirname(path.dirname(left.info.args[left.info.args.indexOf('--mcp') + 1])); assert.ok(fs.existsSync(folder));
+  await app.close(); assert.ok(await gone([left.info.pid]), 'closing the server ends it'); assert.equal(fs.existsSync(folder), false, 'and its folder is gone');
+});
+
+test('CLIs that wait too long, or too many, are ended', async t => {
+  const { c } = await setup(t, { adapters: [keeper], idleMs: 700 });
+  const a = await ask(c, 'x'); await c.ended(a.run);
+  assert.ok(await gone([a.info.pid], 5000));
+  const again = await ask(c, 'y', { draft: a.draft }); await c.ended(again.run); assert.ok(again.info.args.includes('--resume'));
+  const many = await setup(t, { adapters: [keeper] }), pids = [];
+  for (let i = 0; i < 4; i++) { const r = await ask(many.c, 'z'); await many.c.ended(r.run); pids.push(r.info.pid); }
+  assert.ok(await gone([pids[0]])); assert.ok(pids.slice(1).every(alive));
+});
+
+test('a request carries what it is about', () => {
+  const n = (id, type, name, parent = '', more = {}) => ({ id, type, name, parent, x: 0, y: 0, w: 1, h: 1, text: '', fill: '', ...more });
+  const nodes = [n('home', 'frame', 'Inicio'), n('btn', 'frame', 'Reserve button', 'home', { fill: '$primary' }), n('lbl', 'text', 'Label', 'btn', { text: 'Reservá ya' }), n('x', 'text', 'Other', 'home', { text: 'Nada que ver' })];
+  const doc = { nodes, tokens: { primary: '#111111' } };
+  const said = describe(doc, [], 'poné el botón "reserva YA" en verde');
+  assert.ok(['"btn"', '"lbl"', '"home"', '#111111'].every(x => said.includes(x)) && !said.includes('Nada que ver'), said);
+  const picked = describe(doc, ['btn', 'gone'], 'verde'); assert.match(picked, /1 node\(s\) selected/); assert.ok(picked.includes('Reservá ya') && !picked.includes('Nada'));
+  assert.match(describe({ nodes: [], tokens: {} }, ['a'], 'x'), /empty/);
+  const many = [nodes[0], ...Array.from({ length: 900 }, (_, i) => n('t' + i, 'text', 'Fila', 'home', { text: 'Texto largo ' + i }))];
+  assert.match(describe({ nodes: many, tokens: {} }, ['home'], 'x'), /call get_selection/); assert.ok(describe({ nodes: many, tokens: {} }, [], 'fila texto largo').length < 14_000);
+  assert.deepEqual(outline(nodes, 1), [{ id: 'home', type: 'frame', name: 'Inicio', x: 0, y: 0, w: 1, h: 1, inside: 3 }]);
 });
 
 test('refusals and failures are explained', async t => {

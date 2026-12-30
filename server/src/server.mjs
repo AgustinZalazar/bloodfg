@@ -13,6 +13,7 @@ import { loadAdapters } from './adapters.mjs';
 import { LivePreview } from './live.mjs';
 import { Assets, MAX_IMAGE, sheet } from './assets.mjs';
 import { DesignRenderer, RenderError } from './render.mjs';
+import { describe } from './context.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MAX_BROWSER = 64 * 1024 * 1024;
@@ -28,6 +29,7 @@ const AGENT_COMMANDS = { apply: 'target', doc: 'target', resolve: 'target', expo
  * @param {() => import('./engine.mjs').RawEngine} [o.createEngine] tests only; the default is engine/dist/engine.wasm
  * @param {import('./adapters.mjs').Adapter[]} [o.adapters]
  * @param {number} [o.runTimeoutMs]
+ * @param {number} [o.idleMs] how long an AI that finished waits for the next request
  */
 export async function startServer(o = {}) {
   const webDir = o.webDir ?? path.join(ROOT, 'web');
@@ -208,6 +210,8 @@ export async function startServer(o = {}) {
       }
       return json(200, { ok: true, images: images.map(({ id, name, w, h }) => ({ id, name, w, h })), picture });
     }
+    // What the person had selected when they sent the request that this session is working on.
+    if (url === '/api/selection' && draft) return json(200, { ok: true, ids: agents.selection(draft) });
     // Used by `npm run mcp-config`: a draft and a token for an AI the user connects by hand.
     if (url === '/api/mcp-session' && !draft) {
       const { res, notify } = run({ cmd: 'draft_new', id: newDraftId(), label: 'External AI' });
@@ -248,8 +252,9 @@ export async function startServer(o = {}) {
             case 'cmd': { const { res, notify } = watch(m.req) ?? run(m.req); reply(res); return notify(); }
             case 'agents': return reply({ ok: true, providers: await agents.providers() });
             case 'agent_run': { const { res, begin } = await agents.run(m); reply(res); return begin?.(); }
+            case 'agent_warm': reply({ ok: true }); return await agents.warm(m);
             case 'agent_stop': return reply(agents.stop(m.run));
-            default: return reply(fail('bad_request', 'Unknown message. "t" must be cmd, agents, agent_run or agent_stop.'));
+            default: return reply(fail('bad_request', 'Unknown message. "t" must be cmd, agents, agent_run, agent_warm or agent_stop.'));
           }
         } catch (e) {
           console.error(e);
@@ -267,10 +272,12 @@ export async function startServer(o = {}) {
     openSession: newSession,
     closeSession: token => { sessions.delete(token); },
     hasDraft: id => engine.call({ cmd: 'draft_list' }).drafts?.some((/** @type {any} */ d) => d.id === id) ?? false,
-    newDraft: label => { const { res, notify } = run({ cmd: 'draft_new', id: newDraftId(), label }); notify(); return res; },
+    draftId: newDraftId,
+    newDraft: (id, label) => { const { res, notify } = run({ cmd: 'draft_new', id, label }); notify(); return res; },
     emit: (run, draft, ev) => broadcast({ t: 'agent', run, draft, ev }),
     imageCount: () => assets.list().length,
-    isEmpty: draft => engine.call({ cmd: 'doc', target: draft }).nodes?.length === 0,
+    describe: (draft, selection, prompt) => { const d = engine.call({ cmd: 'doc', target: draft }); return d.ok ? describe(d, selection, prompt) : ''; },
+    idleMs: o.idleMs,
     live,
   });
 
@@ -289,8 +296,9 @@ export async function startServer(o = {}) {
     async close() {
       if (closed) return;
       closed = true;
-      agents.close();
+      const stopped = agents.close();
       store.flush();
+      await stopped;
       await renderer.close();
       for (const c of wss.clients) c.terminate();
       server.closeAllConnections();

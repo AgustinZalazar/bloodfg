@@ -9,9 +9,19 @@ const say = o => console.log(JSON.stringify(o));
 const args = process.argv.slice(2);
 if (args[0] === '--version') { console.log('fake 9.8.7'); process.exit(0); }
 if (args[0] === 'login-status') process.exit(fs.existsSync(args[1]) ? 1 : 0);
+const at = n => args[args.indexOf(n) + 1];
+if (args.includes('--keep')) { // stays open: one request per line
+  let n = 0;
+  for await (const line of (await import('node:readline')).createInterface({ input: process.stdin })) {
+    say({ kind: 'session', id: 'S1' });
+    say({ kind: 'text', text: JSON.stringify({ pid: process.pid, n: ++n, args, prompt: JSON.parse(line) }) });
+    if (line.includes('hang')) continue;
+    say(line.includes('refuse') ? { kind: 'error', error: 'no more quota' } : { kind: 'done' });
+  }
+  process.exit(0);
+}
 let prompt = '';
 for await (const d of process.stdin) prompt += d;
-const at = n => args[args.indexOf(n) + 1];
 say({ kind: 'session', id: args.includes('--resume') ? at('--resume') : 'S1' });
 if (prompt.startsWith('hang')) {
   const child = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' });

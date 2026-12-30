@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  * @property {string} [resume] session id of the conversation to continue
  * @property {string} system the design guide, to be used as system prompt
  * @property {McpServer} mcp
+ * @property {boolean} [keep] stay open and take one request after another, see "say"
  * @property {(name: string, content: string) => string} file writes a private file for this run and returns its path
  *
  * @typedef {{ text: string } | { tool: string, input: any } | { session: string } | { done: true } | { error: string }
@@ -27,7 +28,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  * @property {string[]} models suggestions; the user may type another
  * @property {boolean} tested false until someone has run it for real
  * @property {(exec: (args: string[]) => Promise<{ code: number | null, out: string }>) => Promise<string>} [checkLogin] "" when signed in, else what is wrong
- * @property {(input: RunInput) => { args: string[], env?: Record<string, string> }} command the prompt always goes to stdin
+ * @property {(input: RunInput) => { args: string[], env?: Record<string, string> }} command the prompt always goes to stdin, never here
+ * @property {(prompt: string) => string} [say] for a CLI that can stay open between requests: the line that sends one to stdin.
+ *   Without it there is one process per request and its stdin is the prompt.
  * @property {(line: any) => AgentEvent[]} parse one JSON line of its output
  * @property {(message: string, code: number | null) => boolean} [isLoginError]
  */

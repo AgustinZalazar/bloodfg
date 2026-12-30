@@ -15,7 +15,7 @@ export default {
     } catch { return ''; } // unknown output: let the run itself tell
   },
 
-  command({ model, resume, system, mcp, file }) {
+  command({ model, resume, system, mcp, file, keep }) {
     const config = file('mcp.json', JSON.stringify({ mcpServers: { bloodfg: { type: 'stdio', ...mcp } } }));
     return {
       args: [
@@ -28,11 +28,14 @@ export default {
         '--system-prompt', system,
         ...(model ? ['--model', model] : []),
         ...(resume ? ['--resume', resume] : []),
+        ...(keep ? ['--input-format', 'stream-json'] : []),
       ],
       // The input of a tool call arrives as it is written, not when it is complete.
       env: { CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', ENABLE_TOOL_SEARCH: 'false' },
     };
   },
+
+  say: prompt => JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: prompt }] } }),
 
   parse(m) {
     if (m.type === 'system' && m.subtype === 'init') return [{ session: m.session_id }];

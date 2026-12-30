@@ -31,7 +31,8 @@ export function initAgent(host) {
   $.context = el('div', { class: 'context' });
   $.prompt = el('textarea', { rows: 3, 'aria-label': 'Petición para el agente', maxLength: 20000 });
   $.prompt.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
-  $.prompt.addEventListener('input', buttons);
+  $.prompt.addEventListener('input', () => { buttons(); warm(); });
+  $.prompt.addEventListener('focus', () => warm());
   $.where = el('span', { class: 'where' });
   $.go = el('button', { type: 'button', class: 'go', onclick: () => (current()?.run ? stop() : submit()) });
   host.append(
@@ -73,7 +74,7 @@ function pickProvider() {
   ]);
 }
 function pickModel() {
-  menu($.model, ['', ...chosen().models].map(m => ({ label: m || 'Por defecto', checked: m === model, run() { model = m; remember(); head(); } })));
+  menu($.model, ['', ...chosen().models].map(m => ({ label: m || 'Por defecto', checked: m === model, run() { model = m; remember(); head(); $.prompt.focus(); warm(); } })));
 }
 
 function head() {
@@ -123,12 +124,21 @@ function buttons() {
   $.prompt.placeholder = t ? 'Pide un ajuste sobre este borrador' : 'Describe qué quieres crear o cambiar';
 }
 
+/** Starting the agent takes seconds, so the server does it while the person writes. */
+let warmed = '', warmedAt = 0;
+function warm() {
+  const draft = state.view === 'main' ? undefined : state.view, key = [provider, model, draft].join();
+  if (state.status !== 'online' || !chosen()?.installed || current()?.run || (key === warmed && Date.now() - warmedAt < 60_000)) return;
+  warmed = key; warmedAt = Date.now();
+  send({ t: 'agent_warm', provider, ...(model && { model }), ...(draft && { draft }) });
+}
+
 async function submit(text = $.prompt.value.trim(), draft = state.view === 'main' ? null : state.view) {
   if (busy || !text || !chosen()?.installed || state.status !== 'online' || (draft && talk(draft).run)) return;
   busy = true; buttons();
   const who = chosen(), selection = context ? selected().map(n => n.id) : [];
   const r = await send({ t: 'agent_run', provider: who.id, ...(model && { model }), prompt: text, selection, ...(draft && { draft }) });
-  busy = false;
+  busy = false; warmed = '';
   if (!r.ok) {
     // Here `conflict` means "already working on that draft", not a clash with main.
     if (r.error.code === 'conflict') notify('Ya hay un agente trabajando en este borrador.', { bad: true });
