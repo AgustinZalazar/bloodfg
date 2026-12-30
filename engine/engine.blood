@@ -317,8 +317,7 @@ priv fn put_diff(old: Tree, new: Tree, mut o: std.bytes.Bytes) {
         }
         let a: view Slot = old.slots[was.to_u64()]
         let same = a.node == b.node && old.id_of(a.parent) == new.id_of(b.parent)
-            && old.paint(a.node.fill) == new.paint(b.node.fill)
-            && old.paint(a.node.stroke) == new.paint(b.node.stroke)
+            && same_colors(old, a.node, new, b.node)
         if !same || moved.contains(id) { changed.push(move id) }
     }
     let removed: Vec<str> = []
@@ -329,6 +328,15 @@ priv fn put_diff(old: Tree, new: Tree, mut o: std.bytes.Bytes) {
     put_ids(mut o, "added", added)
     put_ids(mut o, "removed", removed)
     put_ids(mut o, "changed", changed)
+}
+
+/// Whether equal nodes also look equal: the value of a token may differ.
+priv fn same_colors(old: Tree, a: Node, new: Tree, b: Node) -> bool {
+    let x = a.paints()
+    let y = b.paints()
+    if x.len() != y.len() { return false }
+    for i in 0..x.len() { if old.paint(x[i]) != new.paint(y[i]) { return false } }
+    true
 }
 
 priv fn put_ids(mut o: std.bytes.Bytes, key: str, ids: Vec<str>) {

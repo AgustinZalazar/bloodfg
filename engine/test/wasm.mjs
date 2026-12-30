@@ -31,7 +31,7 @@ test('defaults of each type', () => {
   assert.deepEqual(frame, {
     id: 'n1', type: 'frame', name: 'frame', parent: '', x: 0, y: 0, w: 100, h: 100, sizeW: 'fixed', sizeH: 'fixed',
     fill: '#ffffff', stroke: '', strokeW: 1, radius: 0, opacity: 1, visible: true, clip: true, layout: 'none', gap: 0,
-    padX: 0, padY: 0, align: 'start', justify: 'start', text: '', fontSize: 16, fontWeight: 400, lineHeight: 1.4, textAlign: 'left', icon: '',
+    padX: 0, padY: 0, align: 'start', justify: 'start', text: '', fontSize: 16, fontWeight: 400, lineHeight: 1.4, textAlign: 'left', icon: '', gradient: '', shadow: '',
   });
   assert.deepEqual([shape.fill, shape.clip, text.fill, text.w, text.h, text.sizeW, text.sizeH], ['#d9d9d9', false, '#111111', 0, 0, 'hug', 'hug']);
 });
@@ -53,6 +53,29 @@ test('icons', () => {
   ok(apply(e, Object.keys(ICON_PATHS).map((icon) => create({ type: 'icon', icon }))));
   const { file } = ok(e.call({ cmd: 'save' })), again = engine();
   ok(again.call({ cmd: 'load', file })); assert.equal(state(again), state(e));
+});
+
+test('gradients and shadows', () => {
+  const e = engine(), field = (k, v, code) => { const r = apply(e, [{ op: 'update', id: 'f', set: { [k]: v } }]); if (code) return bad(r, code); ok(r); return doc(e).nodes[0][k]; };
+  ok(apply(e, [{ op: 'token_set', name: 'a', value: '#112233' }, create({ type: 'frame', id: 'f', stroke: '#000000' }), create({ type: 'text', id: 't' }), create({ type: 'icon', icon: 'x', id: 'i' })]));
+  assert.equal(field('gradient', ' 135   $a  #ffffff '), '135 $a #ffffff');
+  assert.deepEqual(boxes(e).f.gradient, { angle: 135, stops: [['#112233', 0], ['#ffffff', 1]] });
+  assert.equal(field('gradient', '-45.50 $a@10 #ffffff80 #000000@90'), '-45.5 $a@10 #ffffff80 #000000@90');
+  assert.deepEqual(boxes(e).f.gradient.stops, [['#112233', 0.1], ['#ffffff80', 0.5], ['#000000', 0.9]]);
+  assert.equal(field('shadow', '0 8 24 #0000001f,1 -2 .5 -3 $a'), '0 8 24 0 #0000001f, 1 -2 0.5 -3 $a');
+  assert.deepEqual(boxes(e).f.shadow, [[0, 8, 24, 0, '#0000001f'], [1, -2, 0.5, -3, '#112233']]);
+  const { html } = ok(e.call({ cmd: 'export_html', id: 'f' }));
+  assert.ok(html.includes('background:linear-gradient(-45.5deg,var(--a) 10%,#ffffff80 50%,#000000 90%),linear-gradient(#ffffff,#ffffff);'), html);
+  assert.ok(html.includes('box-shadow:inset 0 0 0 1px #000000,0px 8px 24px 0px #0000001f,1px -2px 0.5px -3px var(--a);'), html);
+  assert.match(bad(apply(e, [{ op: 'token_delete', name: 'a' }]), 'bad_value'), /in use/);
+  ok(e.call({ cmd: 'draft_new', id: 'd' })); ok(apply(e, [{ op: 'token_set', name: 'a', value: '#445566' }], { target: 'd' }));
+  assert.deepEqual(ok(e.call({ cmd: 'draft_diff', id: 'd' })).changed, ['f']);
+  for (const g of ['135', '135 #fff #000', '135 #ffffff', 'x #ffffff #000000', '400 #ffffff #000000', '0 #ffffff@101 #000000', '0 #ffffff@ #000000', '1e2 #ffffff #000000', 'nan #ffffff #000000', '0 $nope #ffffff', '0 $a;} #ffffff', '0 url(x) #ffffff', `0${' #ffffff'.repeat(7)}`, '0 #ffffff@1@2 #ffffff', '- #ffffff #ffffff', '1. #ffffff #ffffff']) field('gradient', g, 'bad_value');
+  for (const s of ['0', '0 0 0 0', '0 0 0 0 0 #000000', '0 0 -1 0 #000000', '0 2000 0 0 #000000', '0 0 0 0 red', '0 0 0 0 $nope', ',', '0 0 1 0 #000000,', Array(5).fill('0 0 1 0 #000000').join(), 'inset 0 0 1 #000000', '0 0 1px 0 #000000']) field('shadow', s, 'bad_value');
+  for (const id of ['t', 'i']) { bad(apply(e, [{ op: 'update', id, set: { shadow: '0 0 1 0 #000000' } }]), 'bad_value'); bad(apply(e, [{ op: 'update', id, set: { gradient: '0 #000000 #ffffff' } }]), 'bad_value'); }
+  const { file } = ok(e.call({ cmd: 'save' })), again = engine();
+  ok(again.call({ cmd: 'load', file })); assert.equal(state(again), state(e));
+  assert.equal(field('gradient', ''), ''); assert.equal(field('shadow', ' '), ''); assert.equal('shadow' in boxes(e).f || 'gradient' in boxes(e).f, false);
 });
 
 test('a file saved before the newer fields still opens', () => {
@@ -371,10 +394,10 @@ function randomOp(next, ids, frames, tokens) {
   const at = next(2) ? { index: next(6) } : {};
   switch (next(10)) {
     case 0: case 1: case 2: case 3: {
-      const type = pick(['frame', 'frame', 'rect', 'ellipse', 'text']);
-      return { op: 'create', ...at, node: { type, parent: parent(), x: next(400) - 100, w: next(300), h: next(300) + 0.25, visible: next(8) > 0, ...(type === 'frame' ? { layout: pick(['none', 'row', 'col']), gap: next(20), justify: pick(['start', 'center', 'end', 'between']) } : {}), ...(type === 'text' ? { text: 'word '.repeat(next(30)) } : {}), ...(next(4) ? {} : { fill: paint() }) } };
+      const type = pick(['frame', 'frame', 'rect', 'ellipse', 'text', 'icon']);
+      return { op: 'create', ...at, node: { type, parent: parent(), x: next(400) - 100, w: next(300), h: next(300) + 0.25, visible: next(8) > 0, ...(type === 'frame' ? { layout: pick(['none', 'row', 'col']), gap: next(20), justify: pick(['start', 'center', 'end', 'between']) } : {}), ...(type === 'text' ? { text: 'word '.repeat(next(30)) } : {}), ...(type === 'icon' ? { icon: pick(['x', 'house', 'nope']) } : {}), ...(next(4) ? {} : { fill: paint() }) } };
     }
-    case 4: case 5: return { op: 'update', id: pick(ids), set: pick([{ x: next(100) }, { layout: pick(['none', 'row', 'col']) }, { sizeW: pick(['fill', 'hug', 'fixed']) }, { sizeH: pick(['fill', 'hug', 'fixed']), h: next(90) }, { name: `n${next(9)}`, stroke: paint() }]) };
+    case 4: case 5: return { op: 'update', id: pick(ids), set: pick([{ x: next(100) }, { layout: pick(['none', 'row', 'col']) }, { sizeW: pick(['fill', 'hug', 'fixed']) }, { sizeH: pick(['fill', 'hug', 'fixed']), h: next(90) }, { name: `n${next(9)}`, stroke: paint() }, { gradient: next(3) ? `${next(360)} ${paint()} ${paint()}@${next(120)}` : '' }, { shadow: next(3) ? `0 ${next(20)} ${next(40)} ${paint()}` : '' }]) };
     case 6: case 7: return { op: 'move', id: pick(ids), parent: parent(), ...at };
     case 8: return next(2) ? { op: 'delete', id: pick(ids) } : { op: 'duplicate', id: pick(ids), dx: 10 };
     default: return next(3) ? { op: 'token_set', name: `t${next(6)}`, value: `#${String(next(1e6)).padStart(6, '0')}` } : { op: 'token_delete', name: `t${next(6)}` };
@@ -391,7 +414,7 @@ function checkInvariants(e, target) {
     assert.ok(depth <= 64);
     seen.set(n.id, { type: n.type, depth });
     if (!n.visible || hidden.has(n.parent)) hidden.add(n.id);
-    for (const p of [n.fill, n.stroke]) if (p.startsWith('$')) assert.ok(p.slice(1) in tokens, `lost token ${p}`);
+    for (const p of [n.fill, n.stroke, ...`${n.gradient} ${n.shadow}`.split(/[ ,@]+/)]) if (p.startsWith('$')) assert.ok(p.slice(1) in tokens, `lost token ${p}`);
   }
   const shown = ok(e.call({ cmd: 'resolve', target })).nodes;
   assert.deepEqual(shown.map((n) => n.id), nodes.filter((n) => !hidden.has(n.id)).map((n) => n.id));

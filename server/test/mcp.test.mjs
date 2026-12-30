@@ -8,6 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { client, here, serve } from './helpers.mjs';
 import { inspect } from '../src/inspect.mjs';
+import { tidyGradient, tidyShadow } from '../src/visual.mjs';
 import { findIcon, ICON_NAMES } from '../src/icons.mjs';
 
 const wasm = path.resolve(here, '../../engine/dist/engine.wasm');
@@ -47,6 +48,9 @@ for (const engine of ['fake engine', 'engine.wasm']) test('all the tools work ov
 
   if (engine === 'engine.wasm') {
     const made = JSON.parse(await ok('create_nodes', { nodes: [{ id: 'i1', type: 'icon', name: 'Home', icon: 'home', parent: 'card2' }, { id: 'i2', type: 'icon', name: 'Search', icon: 'search', parent: 'card2' }] }));
+    await ok('update_nodes', { updates: [{ id: 'card2', set: { shadow: '0 4px 12px rgba(0,0,0,.2)', gradient: 'linear-gradient(90deg, $primary, #fff)' } }] });
+    const { shadow, gradient } = JSON.parse(await ok('get_document', { id: 'card2' })).nodes[0];
+    assert.deepEqual([shadow, gradient], ['0 4 12 0 #00000033', '90 $primary #ffffff']);
     assert.match(made.note, /home -> house/); assert.ok(!made.note.includes('search'));
     assert.deepEqual(JSON.parse(await ok('get_document', { id: 'i1' })).nodes, [{ id: 'i1', type: 'icon', name: 'Home', parent: 'card2', fill: '#111111', icon: 'house' }]);
     assert.match(JSON.parse(await ok('update_nodes', { updates: [{ id: 'i2', set: { icon: 'alert-triangle' } }] })).note, /triangle-exclamation-point/);
@@ -66,6 +70,13 @@ test('any icon name leads to one of the set', () => {
   for (const [a, b] of [['Search', 'search'], ['lucide:user', 'user'], ['trash-2', 'trash'], ['shopping_cart', 'shopping-cart'], ['arrow-right-circle', 'arrow-right'], ['', 'circle'], ['zzzz', 'circle']]) assert.equal(findIcon(a), b, a);
   const words = ['home', 'pizza-slice', 'bicycle', 'calendar-clock', 'constructor', '__proto__', '<b>', 'a'.repeat(9999), null, 5];
   for (const w of words) assert.ok(ICON_NAMES.includes(findIcon(w)), String(w).slice(0, 20));
+});
+
+test('CSS is translated to the short forms', () => {
+  const g = { 'linear-gradient(135deg, #fff, rgba(0, 0, 0, .5) 80%)': '135 #ffffff #00000080@80', 'linear-gradient(to right, $a 0%, $b 100%)': '90 $a@0 $b@100', '180 $a $b@40': '180 $a $b@40', '$a, $b': '180 $a $b', none: '', '': '' };
+  for (const [a, b] of Object.entries(g)) assert.equal(tidyGradient(a), b, a);
+  const s = { '0 4px 12px rgba(15,23,42,0.1)': '0 4 12 #0f172a1a', '0 1px 2px 0 #0003, 0px 8px 24px -6px $shade': '0 1 2 0 #00000033, 0 8 24 -6 $shade', '#000 1px 2px': '1 2 0 #000000', none: '' };
+  for (const [a, b] of Object.entries(s)) assert.equal(tidyShadow(a), b, a);
 });
 
 test('inspect: overlaps count, a label on its background does not', () => {

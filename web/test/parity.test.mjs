@@ -52,3 +52,15 @@ same('icons', [
   { id: 'b', type: 'frame', name: 'Button', x: 300, y: 100, w: 200, h: 48, layout: 'row', gap: 8, align: 'center', justify: 'center', fill: '#222222', radius: 8 },
   { type: 'icon', icon: 'plus', parent: 'b', fill: '#ffffff', w: 20, h: 20 }, { type: 'text', parent: 'b', text: 'Agregar', fill: '#ffffff' },
 ], { c: '#cc3300' });
+
+same('gradients', [
+  { type: 'rect', x: 20, y: 20, w: 200, h: 100, gradient: '135 #ff0000 #0000ff' }, { type: 'rect', x: 240, y: 20, w: 200, h: 100, radius: 20, gradient: '90 $a@20 #ffffff $a@80' },
+  { type: 'ellipse', x: 460, y: 20, w: 200, h: 100, gradient: '-30 #00ff00 #222222' }, { type: 'rect', x: 20, y: 140, w: 100, h: 300, fill: '#ffcc00', gradient: '180 #ff000000 #0000ffff' },
+  { type: 'rect', x: 140, y: 140, w: 300, h: 300, fill: '', gradient: '200 #000000cc@10 #ffffff00@70', stroke: '#222222', strokeW: 6 }, { type: 'rect', x: 460, y: 140, w: 200, h: 300, gradient: '0 #000000@50 #ffffff@50', opacity: 0.5 },
+], { a: '#cc3300' });
+same('shadows', [
+  { type: 'rect', x: 40, y: 40, w: 160, h: 100, fill: '#ffffff', shadow: '0 8 24 0 #0000003f' }, { type: 'rect', x: 260, y: 40, w: 160, h: 100, radius: 24, fill: '#ffffff', shadow: '0 1 3 0 #0f172a40, 10 24 40 -8 #ff000080' },
+  { type: 'ellipse', x: 480, y: 40, w: 160, h: 100, fill: '#ffffff', shadow: '-12 12 0 6 #0000ff' }, { type: 'rect', x: 40, y: 220, w: 160, h: 100, fill: '', stroke: '#222222', shadow: '0 0 30 10 #cc330099' },
+  { id: 'clip', type: 'frame', x: 260, y: 220, w: 160, h: 120, radius: 20, fill: '#ddeeff' }, { type: 'rect', parent: 'clip', x: 30, y: 30, w: 100, h: 70, fill: '#ffffff', shadow: '0 10 40 10 #000000aa' },
+  { type: 'rect', x: 480, y: 220, w: 160, h: 100, radius: 8, fill: '#ffffff80', opacity: 0.6, shadow: '20 20 10 0 #000000' }, { type: 'rect', x: 40, y: 400, w: 600, h: 20, radius: 10, fill: '#ffffff', shadow: '0 30 30 -10 #00000099' },
+]);

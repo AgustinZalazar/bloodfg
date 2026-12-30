@@ -185,6 +185,11 @@ const groups = {
     await field('fontSize', '32'); await has('title', 'fontSize', 32);
     await p.press('[data-k=fontWeight]'); await p.button('Normal', '.menu'); await has('title', 'fontWeight', 400);
     await p.press('[data-k=textAlign-center]'); await has('title', 'textAlign', 'center');
+    // effects
+    await p.js("S.select(['box'])"); await p.press('#props [data-k=shadow]'); await p.button('Media', '.menu'); await p.until("doc().tree.byId.get('box').shadow.includes(', ')");
+    await field('shadow-1', '12'); await has('box', 'shadow', '0 1 3 0 #0f172a14, 0 12 24 -6 #0f172a29');
+    await p.press('#props [data-k=gradient]'); await p.button('En diagonal', '.menu'); await has('box', 'gradient', '135 #00aa00 #0ea5e9');
+    await p.press('#props [data-k=gradient-1]'); await p.button('vino', '.picker'); await has('box', 'gradient', '135 #00aa00 $vino'); await field('gradient-angle', '90'); await has('box', 'gradient', '90 #00aa00 $vino'); await p.shot('effects');
     // icons
     await p.js("await S.apply([{ op: 'create', node: { id: 'ic', type: 'icon', icon: 'house', x: 420, y: 20 } }], 'x')"); await p.js("S.select(['ic'])");
     await p.press('#props [data-k=icon]'); await p.type('cart'); await p.until("document.querySelectorAll('.picker [role=option]').length < 5"); await p.shot('icon'); await p.key('Enter'); await has('ic', 'icon', 'shopping-cart');

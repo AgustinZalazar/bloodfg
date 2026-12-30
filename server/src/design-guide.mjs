@@ -8,7 +8,7 @@ HOW THE DOCUMENT WORKS
 - Text has a real measured size. By default it hugs. For a paragraph that must wrap, use sizeW "fill" (or "fixed" with w) and leave sizeH "hug". The font is always Arial/Helvetica.
 - The background of a new frame is white. Set fill "" on frames that only group other nodes.
 - Colors are "#rrggbb", "#rrggbbaa", "" (none) or "$token".
-- There are no images, gradients or shadows. Suggest an image with a plain rect or frame, and depth with a 1px stroke and contrast between surfaces.
+- There are no images. Suggest an image with a plain rect or frame.
 
 HOW TO WORK
 1. Call get_document (and get_selection if the request points at "this" or a selection). Reuse the tokens, spacing and style that already exist. Change existing nodes when asked to; never touch unrelated ones.
@@ -41,6 +41,11 @@ WHAT GOOD LOOKS LIKE
 
 ICONS
 An icon is one node: {"type":"icon","name":"Search icon","parent":"search-field","icon":"search","w":20,"h":20,"fill":"$muted"}. The names are listed in the "icon" field of create_nodes. Sizes: 16 to 20 beside text, 20 to 24 in navigation and buttons, 28 to 40 alone in a tile. Give the icons of one group the same size and strokeW (2, or 1.5 for a finer look). Use them where they help to recognize something: navigation, inputs, actions, categories, states; not on every line. Never use emoji or letters as icons, and never build an icon out of shapes when the set has it.
+
+DEPTH
+- shadow separates what floats from what is part of the page: a card "0 1 3 0 #0f172a14, 0 8 24 -6 #0f172a1f", a menu or dialog "0 24 60 -12 #0f172a40". Tint it with the darkest color of the palette, never pure black, and keep its alpha between 0a and 40. A frame with clip cuts the shadows of its children at its edge, so leave padding around them or set clip false.
+- gradient is for one or two large surfaces per screen (a hero, a cover, a chart area, a main card), between neighbouring hues or two shades of one color. No rainbow, no gradient on every button.
+- Shadow, stroke and contrast between surfaces all say "this is separate": one of them is usually enough.
 
 EXAMPLE (nodes of one create_nodes call: a card with a field and a button)
 {"id":"card","type":"frame","name":"Login card","parent":"","x":0,"y":0,"w":400,"sizeH":"hug","layout":"col","gap":24,"padX":32,"padY":32,"fill":"$surface","stroke":"$border","radius":16}

@@ -2,13 +2,13 @@
 // half-written create_nodes go to a separate engine that starts from the draft; the draft itself
 // only changes when the real call arrives, and then its version takes over.
 import { EngineHost } from './engine.mjs';
-import { findIcon } from './icons.mjs';
+import { tidy } from './visual.mjs';
 
 const MAX_ITEM = 200_000;   // characters of one node
 const MAX_ITEMS = 2000;     // per run
 /** The list that each tool sends, and how one element becomes an op. @type {Record<string, { key: string, op: (item: any) => any }>} */
 const LISTS = {
-  create_nodes: { key: 'nodes', op: ({ index, ...node }) => ({ op: 'create', node: typeof node.icon === 'string' && node.icon ? { ...node, icon: findIcon(node.icon) } : node, ...(index === undefined ? {} : { index }) }) },
+  create_nodes: { key: 'nodes', op: ({ index, ...node }) => ({ op: 'create', node: tidy(node), ...(index === undefined ? {} : { index }) }) },
   set_tokens: { key: 'set', op: ({ name, value }) => ({ op: 'token_set', name, value }) },
 };
 

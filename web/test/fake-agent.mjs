@@ -32,7 +32,7 @@ if (prompt.includes('lento')) {
 } else {
   say({ phase: 'thinking' }); await wait(200);
   say({ writing: 'mcp__bloodfg__create_nodes' });
-  say({ json: '{"nodes":[{"id":"aviso","type":"frame","name":"Aviso","x":480,"y":80,"w":300,"sizeH":"hug","layout":"col","padX":20,"padY":20},' }); await wait(900);
+  say({ json: '{"nodes":[{"id":"aviso","type":"frame","name":"Aviso","x":480,"y":80,"w":300,"sizeH":"hug","layout":"col","padX":20,"padY":20},' }); await wait(3000); // long enough for a busy computer; a lost event would never show
   say({ written: true });
   await apply([
     { op: 'create', node: { id: 'aviso', type: 'frame', name: 'Aviso', x: 480, y: 80, w: 300, h: 10, sizeH: 'hug', layout: 'col', gap: 8, padX: 20, padY: 20, radius: 10, fill: '#ffffff' } },

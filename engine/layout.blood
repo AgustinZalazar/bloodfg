@@ -270,6 +270,7 @@ pub fn put_resolved(t: Tree, mut o: std.bytes.Bytes) {
         } else { o.push_str("null") }
         if n.kind == Kind.Text { put_lines(n, b, mut o) }
         if n.kind == Kind.Icon { put_str(mut o, "icon", n.icon) }
+        put_effects(t, n, mut o)
         o.push_byte('}')
     }
 }

@@ -56,6 +56,9 @@ pub struct Node {
     pub text_align: Align = .Start
     /// Only for icons: a name of the set in icons.blood.
     pub icon: str = ""
+    /// Kept in the tidy form of paint.blood.
+    pub gradient: str = ""
+    pub shadow: str = ""
 }
 
 pub fn Kind.text(k: Kind) -> str {
@@ -101,7 +104,7 @@ pub fn Node.new(id: str, kind: Kind) -> Node {
     n
 }
 
-pub fn Node.bytes(n: Node) -> u64 { n.id.len() + n.name.len() + n.text.len() + n.icon.len() }
+pub fn Node.bytes(n: Node) -> u64 { n.id.len() + n.name.len() + n.text.len() + n.icon.len() + n.gradient.len() + n.shadow.len() }
 
 pub fn valid_name(s: str, max: u64) -> bool {
     let b: [u8] = s
@@ -240,12 +243,14 @@ pub fn Node.set_field(mut n: Node, key: str, v: std.json.DocNode) -> bool fails 
                 fail fault("bad_value", "`icon`: there is no icon \"${cut(n.icon)}\" in the set; use a name like search, house, user, heart, calendar")
             }
         }
+        "gradient" => { n.gradient = tidy_gradient(get_text(key, v)?)? }
+        "shadow" => { n.shadow = tidy_shadow(get_text(key, v)?)? }
         _ => { return false }
     }
     true
 }
 
-pub const FIELDS: str = "name, x, y, w, h, sizeW, sizeH, fill, stroke, strokeW, radius, opacity, visible, clip, layout, gap, padX, padY, align, justify, text, fontSize, fontWeight, lineHeight, textAlign, icon"
+pub const FIELDS: str = "name, x, y, w, h, sizeW, sizeH, fill, stroke, strokeW, radius, opacity, visible, clip, layout, gap, padX, padY, align, justify, text, fontSize, fontWeight, lineHeight, textAlign, icon, gradient, shadow"
 
 /// A number as JSON: integers without a fraction, everything else shortest round-trip.
 pub fn put_num(mut o: std.bytes.Bytes, x: f64) {
@@ -327,5 +332,7 @@ pub fn Node.put(n: Node, parent: str, mut o: std.bytes.Bytes) {
     put_f64(mut o, "lineHeight", n.line_height)
     put_str(mut o, "textAlign", text_align_name(n.text_align))
     put_str(mut o, "icon", n.icon)
+    put_str(mut o, "gradient", n.gradient)
+    put_str(mut o, "shadow", n.shadow)
     o.push_byte('}')
 }

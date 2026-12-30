@@ -51,6 +51,8 @@ Node (every field is always present in output; all but `type` are optional on in
 | `fontSize`, `fontWeight`, `lineHeight` | number | 16, 400, 1.4 (multiplier) |
 | `textAlign` | `"left" \| "center" \| "right"` | `left` |
 | `icon` | string | `""`; required for `icon` nodes and only for them: a name of the set in `engine/icons.blood` (Lucide, 24x24 line paths; the same set is in `web/js/icons.js`). Defaults of an icon: 24x24, `fill` `#111111` (its color), `strokeW` 2 = line weight on the 24 grid. It is drawn centered, as large as fits |
+| `gradient` | string | `""`. Linear gradient painted over `fill`, only for frame, rect and ellipse: `"<angle> <color> <color>..."`, 2 to 6 colors (hex or `$token`), each with an optional position in %: `"135 $primary #0ea5e9@80"`. Angles as in CSS: 90 to the right, 180 down |
+| `shadow` | string | `""`. Outer shadows, only for frame, rect and ellipse: `"<x> <y> <blur> <spread> <color>"`, up to 4 separated by commas, the first on top, as in CSS `box-shadow`. `spread` may be left out on input |
 
 Tokens: map of name to color, for example `primary` -> `#4f46e5`; used as `"$primary"`. An unknown token is `bad_value`.
 Text is measured with Arial/Helvetica advance widths (bold table from weight 600), so the web must draw `Arial, Helvetica, sans-serif`.
@@ -86,7 +88,7 @@ Ops:
 Generated ids: `n1`, `n2`... on main; `<draftId>_1`, `<draftId>_2`... in a draft. They never repeat an existing id, and replaying a draft yields the same ids.
 `rev` rises on every change to that target.
 
-Resolved node: `id`, `parent`, `type`, `name`, absolute `x`,`y`,`w`,`h`, `fill` and `stroke` with tokens replaced, `strokeW`, `radius`, `opacity` (multiplied by its ancestors), `clipRect` (`null` or `[x,y,w,h]`, intersection of clipping ancestors), and for text `lines: [{"text","x","y"}]` (absolute; `x` = left edge of the line, `y` = baseline), `fontSize`, `fontWeight`; for icons `icon`.
+Resolved node: `id`, `parent`, `type`, `name`, absolute `x`,`y`,`w`,`h`, `fill` and `stroke` with tokens replaced, `strokeW`, `radius`, `opacity` (multiplied by its ancestors), `clipRect` (`null` or `[x,y,w,h]`, intersection of clipping ancestors), and for text `lines: [{"text","x","y"}]` (absolute; `x` = left edge of the line, `y` = baseline), `fontSize`, `fontWeight`; for icons `icon`. When set, `gradient` is `{"angle","stops":[["#rrggbb",0..1],...]}` and `shadow` is `[[x,y,blur,spread,"#rrggbbaa"],...]`, with tokens replaced.
 
 ## 4. Server
 

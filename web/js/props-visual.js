@@ -1,14 +1,110 @@
-// Controls of the visual fields: icons. props.js builds the panel and lends its helpers.
-import { el, popover, closePopover } from './dom.js';
+// Controls of the visual fields: gradients, shadows and icons. props.js builds the panel and lends its helpers.
+import { el, menu, popover, closePopover } from './dom.js';
+import { doc } from './store.js';
+import { picker, swatch } from './picker.js';
 import { ICON_PATHS } from './icons.js';
 
 /** The sections for the current selection; `p` are the helpers of props.js. */
 export function visualSections(p) {
-  const isIcon = n => n.type === 'icon';
+  const isIcon = n => n.type === 'icon', isShape = n => ['frame', 'rect', 'ellipse'].includes(n.type);
   return [
+    p.some(isShape) && p.section('Efectos', gradientField(p, isShape), shadowField(p, isShape)),
     p.some(isIcon) && p.section('Icono', iconField(p, isIcon),
       p.pair(p.plain('strokeW', 'Grosor', { what: 'Grosor de la línea, en una cuadrícula de 24', min: 0, step: 0.5, f: isIcon }), el('span'))),
   ];
+}
+
+// Both effects are short texts: "135 $a #ffffff@80" and "x y blur spread color, ...".
+const words = s => (s ? s.split(' ') : []);
+const splitStop = s => { const [color, at] = s.split('@'); return { color, at }; };
+
+/** A color button inside an effect. `get` returns the color as written, `put` receives the new one. */
+function colorButton(p, label, k, get, put) {
+  const b = el('button', { type: 'button', class: 'select color', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'data-k': k, onclick: () =>
+    picker(b, { title: label, value: get(), hex: p.real(get()), tokens: doc().tokens, onPick: c => c !== get() && put(c) }) });
+  const paint = () => {
+    const v = get(), token = v[0] === '$';
+    b.replaceChildren(swatch(p.real(v)), el('span', { class: token ? 'token' : 'value' }, token ? v.slice(1) : v));
+    b.setAttribute('aria-label', `${label}: ${v}`);
+    b.disabled = p.locked();
+  };
+  return { row: el('div', { class: 'field row' }, el('span', { class: 'label' }, label), b), paint };
+}
+
+/** One effect: a menu of ready-made values and, below it, the controls of the current one. */
+function effect(p, f, { k, label, options, title, parts }) {
+  const get = () => p.shared(n => n[k], f), save = v => p.set({ [k]: v }, label, f);
+  const b = el('button', { type: 'button', class: 'select', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-k': k, onclick: () =>
+    menu(b, options().map(([name, v]) => ({ label: name, checked: get() === v, run: () => save(v) }))) });
+  const body = el('div', { style: 'display:grid;gap:8px' });
+  let shape = null, paints = [];
+  p.updates.push(() => {
+    const v = get(), mixed = v === p.MIXED || v === undefined;
+    b.textContent = mixed ? 'Varios' : v ? title(v) : 'Sin efecto';
+    b.setAttribute('aria-label', `${label}: ${b.textContent}`);
+    b.disabled = p.locked();
+    const now = mixed || !v ? '' : String(parts.size(v));
+    if (now !== shape) {
+      shape = now;
+      const made = now ? parts.build(() => { const x = get(); return typeof x === 'string' && x ? x : v; }, save) : { rows: [], paints: [] };
+      paints = made.paints;
+      body.replaceChildren(...made.rows);
+      body.style.display = now ? 'grid' : 'none';
+    }
+    paints.forEach(q => q());
+  });
+  return [el('div', { class: 'field row' }, el('span', { class: 'label' }, label), b), body];
+}
+
+/** A number inside an effect. */
+function amount(p, k, label, get, put, { min = -1000, max = 1000 } = {}) {
+  const input = el('input', { 'data-k': k, inputMode: 'decimal', autocomplete: 'off', 'aria-label': label });
+  const write = () => { input.value = String(get()).replace('.', ','); };
+  const save = () => { const v = parseFloat(input.value.replace(',', '.')); if (Number.isFinite(v) && v !== get()) put(Math.min(max, Math.max(min, Math.round(v * 100) / 100))); };
+  input.addEventListener('blur', () => { save(); });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { save(); input.select(); }
+    if (e.key === 'Escape') { write(); input.blur(); e.stopPropagation(); }
+  });
+  return { row: el('div', { class: 'field num' }, el('label', {}, label), input), paint: () => { if (document.activeElement !== input) write(); input.disabled = p.locked(); } };
+}
+
+function gradientField(p, f) {
+  const change = (get, save, at, v) => { const w = words(get()); w[at] = v; save(w.join(' ')); };
+  const base = () => { const v = p.shared(n => n.fill, f); return typeof v === 'string' && v ? v : '#4f46e5'; };
+  return effect(p, f, {
+    k: 'gradient', label: 'Degradado', title: v => `${words(v)[0]}°, ${words(v).length - 1} colores`,
+    options: () => [['Sin efecto', ''], ['Hacia abajo', `180 ${base()} #0ea5e9`], ['Hacia la derecha', `90 ${base()} #0ea5e9`], ['En diagonal', `135 ${base()} #0ea5e9`]],
+    parts: {
+      size: v => words(v).length,
+      build(get, save) {
+        const angle = amount(p, 'gradient-angle', 'Ángulo', () => Number(words(get())[0]), v => change(get, save, 0, v), { min: -360, max: 360 });
+        const stops = words(get()).slice(1).map((_, i) => {
+          const stop = () => splitStop(words(get())[i + 1] ?? '#000000');
+          return colorButton(p, `Color ${i + 1}`, `gradient-${i}`, () => stop().color, c => change(get, save, i + 1, stop().at === undefined ? c : `${c}@${stop().at}`));
+        });
+        return { rows: [p.pair(angle.row, el('span')), ...stops.map(s => s.row)], paints: [angle.paint, ...stops.map(s => s.paint)] };
+      },
+    },
+  });
+}
+
+const SHADOWS = [['Sin efecto', ''], ['Suave', '0 1 3 0 #0f172a1f'], ['Media', '0 1 3 0 #0f172a14, 0 8 24 -6 #0f172a29'], ['Alta', '0 24 60 -12 #0f172a52']];
+function shadowField(p, f) {
+  // The controls change the last shadow of the list, which is the large one.
+  const last = get => get().split(', ').at(-1).split(' ');
+  const change = (get, save, at, v) => { const all = get().split(', '), w = all.at(-1).split(' '); w[at] = v; all[all.length - 1] = w.join(' '); save(all.join(', ')); };
+  return effect(p, f, {
+    k: 'shadow', label: 'Sombra', options: () => SHADOWS, title: v => SHADOWS.find(s => s[1] === v)?.[0] ?? 'A medida',
+    parts: {
+      size: () => 1,
+      build(get, save) {
+        const n = [['X', 0], ['Y', 1], ['Difuso', 2, { min: 0 }], ['Extra', 3]].map(([label, at, limits]) => amount(p, `shadow-${at}`, label, () => Number(last(get)[at]), v => change(get, save, at, v), limits));
+        const c = colorButton(p, 'Tono', 'shadow-color', () => last(get)[4], v => change(get, save, 4, v));
+        return { rows: [p.pair(n[0].row, n[1].row), p.pair(n[2].row, n[3].row), c.row], paints: [...n.map(x => x.paint), c.paint] };
+      },
+    },
+  });
 }
 
 function glyph(name) {
@@ -34,7 +130,7 @@ function iconField(p, f) {
 /** Grid of icons with a search by name. */
 export function pickIcon(anchor, value, onPick) {
   const search = el('input', { type: 'text', placeholder: 'Buscar por nombre (en inglés)', 'aria-label': 'Buscar un icono', autocomplete: 'off', spellcheck: false });
-  const grid = el('div', { role: 'listbox', 'aria-label': 'Iconos', style: 'display:grid;grid-template-columns:repeat(7,32px);gap:2px;max-height:240px;overflow:auto;margin-top:8px' });
+  const grid = el('div', { role: 'listbox', 'aria-label': 'Iconos', style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(30px,1fr));gap:2px;max-height:240px;overflow:hidden auto;margin-top:8px' });
   const show = () => {
     const words = search.value.trim().toLowerCase().split(/\s+/), names = Object.keys(ICON_PATHS).filter(n => words.every(w => n.includes(w)));
     grid.replaceChildren(...(names.length ? names.map(n => el('button', {

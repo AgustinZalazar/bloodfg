@@ -113,7 +113,7 @@ function nodePanel(list) {
       some(notText) && [
         color({ k: 'stroke', label: 'Borde', f: notText }),
         pair(plain('strokeW', 'Grosor', { what: 'Grosor del borde', min: 0, f: notText }), el('span'))]),
-    ...visualSections({ some, section, pair, plain, choice, color, number, shared, set, tryOut, locked, updates, MIXED }),
+    ...visualSections({ some, section, pair, plain, choice, color, number, shared, set, tryOut, locked, updates, MIXED, real }),
   ];
   return panel.filter(Boolean);
 }
@@ -323,7 +323,7 @@ function documentPanel() {
     return el('div', { class: 'token-row' }, b, el('button', {
       type: 'button', class: 'tool', title: 'Borrar', 'aria-label': `Borrar el token ${n}`, disabled: locked(),
       onclick() {
-        const uses = doc().nodes.filter(x => x.fill === `$${n}` || x.stroke === `$${n}`).length;
+        const uses = doc().nodes.filter(x => [x.fill, x.stroke, ...`${x.gradient} ${x.shadow}`.split(/[ ,@]+/)].includes(`$${n}`)).length;
         if (uses) return notify(`No se puede borrar «${n}»: ${uses === 1 ? 'lo usa una capa' : `lo usan ${uses} capas`}.`, { bad: true });
         apply([{ op: 'token_delete', name: n }], 'Borrar token');
       },

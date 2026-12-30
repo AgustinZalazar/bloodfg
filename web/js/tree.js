@@ -175,6 +175,7 @@ export function pasteOps(data, parent, origin, auto, dx, dy, tokens = {}) {
     for (const k of ['fill', 'stroke']) {
       if (typeof node[k] === 'string' && node[k][0] === '$' && !(node[k].slice(1) in tokens)) node[k] = k === 'fill' ? '#d9d9d9' : '';
     }
+    for (const k of ['gradient', 'shadow']) if (typeof node[k] === 'string' && [...node[k].matchAll(/\$([\w-]+)/g)].some(m => !(m[1] in tokens))) node[k] = '';
     ops.push({ op: 'create', node });
   }
   return { ops, roots };

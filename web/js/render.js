@@ -2,7 +2,7 @@
 import { state, doc, readOnly } from './store.js';
 import { rectToScreen, rulerStep, union, HANDLES } from './geometry.js';
 import { topmost } from './tree.js';
-import { drawIcon } from './paint.js';
+import { drawIcon, drawShadows, linear, reach } from './paint.js';
 
 export const RULER = 20;
 const FONT = 'Arial, Helvetica, sans-serif';
@@ -77,8 +77,8 @@ export class Renderer {
     ctx.fontKerning = 'none';
     ctx.textBaseline = 'alphabetic';
     for (const n of d.res) {
-      const p = state.preview.get(n.id), r = this.rect(n);
-      if (r.x > view.x + view.w || r.y > view.y + view.h || r.x + r.w < view.x || r.y + r.h < view.y) {
+      const p = state.preview.get(n.id), r = this.rect(n), far = reach(n);
+      if (r.x - far > view.x + view.w || r.y - far > view.y + view.h || r.x + r.w + far < view.x || r.y + r.h + far < view.y) {
         // Text may overflow its box, so only its lines decide.
         if (!n.lines?.length || r.y + n.lines.at(-1).y - n.y + n.fontSize < view.y || r.y - n.fontSize > view.y + view.h
           || r.x > view.x + view.w || r.x + Math.max(r.w, 4000) < view.x) continue;
@@ -108,8 +108,10 @@ export class Renderer {
         continue;
       }
       if (n.type === 'icon') { drawIcon(ctx, n.icon, r, fill, n.strokeW); continue; }
-      if (fill) {
-        ctx.fillStyle = fill;
+      if (n.shadow) drawShadows(ctx, n.shadow, r, n.radius, n.type === 'ellipse');
+      for (const paint of [fill, n.gradient && linear(ctx, n.gradient, r)]) {
+        if (!paint) continue;
+        ctx.fillStyle = paint;
         if (n.type === 'ellipse' || n.radius) { ctx.beginPath(); n.type === 'ellipse' ? oval(ctx, r) : shape(ctx, r, n.radius); ctx.fill(); }
         else ctx.fillRect(r.x, r.y, r.w, r.h);
       }
