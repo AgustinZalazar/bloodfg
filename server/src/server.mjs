@@ -173,7 +173,7 @@ export async function startServer(o = {}) {
       if (draft) {
         const field = Object.hasOwn(AGENT_COMMANDS, body?.cmd) ? AGENT_COMMANDS[body.cmd] : null;
         if (!field) return json(403, fail('forbidden', `An agent session may only use: ${Object.keys(AGENT_COMMANDS).join(', ')}.`));
-        const lost = body.cmd === 'apply' && Array.isArray(body.ops) && body.ops.map((/** @type {any} */ op) => op?.node?.image ?? op?.set?.image).find((/** @type {any} */ i) => typeof i === 'string' && i && !assets.has(i));
+        const lost = body.cmd === 'apply' && Array.isArray(body.ops) && body.ops.flatMap((/** @type {any} */ op) => [op?.node, op?.set, ...Object.values(op?.overrides ?? {})]).map((/** @type {any} */ n) => n?.image).find((/** @type {any} */ i) => typeof i === 'string' && i && !assets.has(i));
         if (lost) return json(200, fail('bad_value', `There is no image "${lost.slice(0, 40)}". Use an id that list_images returns, or "" for none.`));
         if (body[field] !== draft) return json(403, fail('forbidden', `This session may only work on draft "${draft}": set "${field}" to it.`));
       }
@@ -276,7 +276,7 @@ export async function startServer(o = {}) {
     newDraft: (id, label) => { const { res, notify } = run({ cmd: 'draft_new', id, label }); notify(); return res; },
     emit: (run, draft, ev) => broadcast({ t: 'agent', run, draft, ev }),
     imageCount: () => assets.list().length,
-    describe: (draft, selection, prompt) => { const d = engine.call({ cmd: 'doc', target: draft }); return d.ok ? describe(d, selection, prompt) : ''; },
+    describe: (draft, selection, prompt, task) => { const d = engine.call({ cmd: 'doc', target: draft }); return d.ok ? describe(d, selection, prompt, task) : ''; },
     idleMs: o.idleMs,
     live,
   });

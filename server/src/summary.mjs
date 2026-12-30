@@ -16,6 +16,9 @@ export function summarize(tool, input) {
       case 'create_nodes': return `${count(i.nodes, 'node')}${names(i.nodes) ? `: ${names(i.nodes)}${i.nodes.length > 3 ? '...' : ''}` : ''}`;
       case 'update_nodes': return count(i.updates, 'node');
       case 'delete_nodes': return count(i.ids, 'node');
+      case 'create_instances': return count(i.instances, 'instance');
+      case 'make_components': return `${count(i.components, 'component')}${names(i.components) ? `: ${names(i.components)}${i.components.length > 3 ? '...' : ''}` : ''}`;
+      case 'edit_components': return [...new Set(list(i.changes).map(c => c?.action))].join(', ');
       case 'move_node': return `${i.id} into ${i.parent || 'the page'}`;
       case 'set_tokens': return [...list(i.set).map(t => t?.name), ...list(i.delete).map(n => `-${n}`)].join(', ');
       default: return i.id ? String(i.id) : '';

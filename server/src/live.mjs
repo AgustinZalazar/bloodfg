@@ -3,12 +3,14 @@
 // only changes when the real call arrives, and then its version takes over.
 import { EngineHost } from './engine.mjs';
 import { tidy } from './visual.mjs';
+import { engineNode, instanceOp } from './components.mjs';
 
 const MAX_ITEM = 200_000;   // characters of one node
 const MAX_ITEMS = 2000;     // per run
 /** The list that each tool sends, and how one element becomes an op. @type {Record<string, { key: string, op: (item: any) => any }>} */
 const LISTS = {
-  create_nodes: { key: 'nodes', op: ({ index, ...node }) => ({ op: 'create', node: tidy(node), ...(index === undefined ? {} : { index }) }) },
+  create_nodes: { key: 'nodes', op: ({ index, ...node }) => ({ op: 'create', node: tidy(engineNode(node)), ...(index === undefined ? {} : { index }) }) },
+  create_instances: { key: 'instances', op: instanceOp },
   set_tokens: { key: 'set', op: ({ name, value }) => ({ op: 'token_set', name, value }) },
 };
 
@@ -170,9 +172,10 @@ export class LivePreview {
       if (p.done) return;
       p.done = true;
       // Without an id of its own it gets one here; the real one comes with the real call.
-      const op = p.op.op === 'create' && !p.op.node?.id ? { ...p.op, node: { ...p.op.node, id: `live_${i}` } } : p.op;
+      const op = p.op.op === 'create' && !p.op.node?.id ? { ...p.op, node: { ...p.op.node, id: `live_${i}` } } : p.op.op === 'instance' && !p.op.id ? { ...p.op, id: `live_${i}` } : p.op;
       const res = /** @type {EngineHost} */ (l.engine).call({ cmd: 'apply', ops: [op] }); // a refused one is simply not shown
       if (res.ok && op.op === 'create') l.ids.add(op.node.id);
+      if (res.ok && op.op === 'instance') l.ids.add(op.id);
     });
   }
 }
