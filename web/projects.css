@@ -92,13 +92,12 @@ a.shot:focus-visible { outline-offset: 1px; }
 
 .project-dialog.split { width: min(780px, 94vw); }
 .split-tools { display: flex; gap: 6px; }
-.groups { display: grid; gap: 10px; }
-.group-card { display: grid; gap: 8px; padding: 10px; background: var(--desk); border-radius: var(--r-sheet); }
+.groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 10px; }
+.group-card { display: grid; align-content: start; gap: 8px; padding: 10px; background: var(--desk); border-radius: var(--r-sheet); }
 .group-card header { display: flex; align-items: center; gap: 10px; padding: 0 4px 0 0; }
 .group-card header input { flex: 1; font-weight: 600; color: var(--ink); }
 .group-card header .dim { flex: none; font-size: var(--t-small); }
 .group-card.stays { background: none; box-shadow: inset 0 0 0 1px var(--line); }
-.group-card h3 { flex: 1; margin: 0; padding: 4px 0 4px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .screens { display: flex; flex-wrap: wrap; gap: 8px; }
 .screen { width: 140px; padding: 4px 4px 6px; text-align: left; }
 .screen:hover:not(:disabled), .screen[aria-expanded=true] { background: var(--press); }

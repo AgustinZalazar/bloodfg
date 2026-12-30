@@ -106,7 +106,7 @@ function card(id, trash) {
     node, trash, asked: '',
     update(p) {
       name.textContent = name.title = p.name;
-      sub.textContent = p.problem ? 'No se puede abrir' : trash ? `En la papelera desde ${when(p.trashed)}` : when(p.modified);
+      sub.textContent = p.problem ? 'No se puede abrir' : trash ? `Enviado ${when(p.trashed)}` : when(p.modified);
       sub.title = p.problem || new Date(p.modified).toLocaleString('es');
       node.classList.toggle('broken', !!p.problem);
       if (!trash) shot.setAttribute('aria-label', `${p.name}, ${sub.textContent}${p.working ? ', IA trabajando' : ''}`);

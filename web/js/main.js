@@ -113,7 +113,7 @@ function overlay() {
       el('button', { type: 'button', class: 'accept', onclick: async () => { const r = await S.manage({ cmd: 'restore', id: S.project }); if (r.ok) S.reload(); else S.fail(r.error); } }, 'Restaurar'));
   }
   if ((state.projectsReady && !mine) || code === 'unknown_project') return say('Este proyecto ya no existe', '', all);
-  if (code === 'project_damaged') return say('No se puede abrir este proyecto', `${state.loadError.message} El archivo no se ha tocado, y los demás proyectos funcionan.`, all, el('button', { type: 'button', class: 'accept', onclick: S.reload }, 'Volver a intentarlo'));
+  if (code === 'project_damaged') return say('No se puede abrir este proyecto', 'Su archivo está dañado. No se ha tocado, y los demás proyectos funcionan.', all, el('button', { type: 'button', class: 'accept', onclick: S.reload }, 'Volver a intentarlo'));
   if (state.loadError && !d) {
     return say('No se pudo abrir el documento', 'El servidor respondió con un error.', el('button', { type: 'button', class: 'accept', onclick: S.reload }, 'Volver a intentarlo'));
   }

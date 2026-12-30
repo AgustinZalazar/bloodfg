@@ -163,7 +163,7 @@ export async function sendDialog(ids) {
   const button = el('button', { type: 'button', class: 'accept', onclick: go });
   function paint() {
     modes.forEach((b, i) => b.setAttribute('aria-pressed', String(move === !i)));
-    note.textContent = move ? `Salen de «${nameOf(project)}». Si te arrepientes, Ctrl+Z aquí las devuelve.` : 'Se quedan también en este proyecto. Desde entonces, cada copia va por su lado.';
+    note.textContent = move ? `Con sus colores y sus imágenes. Si te arrepientes, Ctrl+Z en «${nameOf(project)}» la${ids.length > 1 ? 's' : ''} devuelve.` : `También se queda${ids.length > 1 ? 'n' : ''} en este proyecto. Desde entonces, cada copia va por su lado.`;
     button.textContent = move ? 'Mover' : 'Copiar';
     if (drafts) drafts.hidden = !move;
   }
@@ -194,7 +194,7 @@ export async function splitDialog(id) {
   const from = nameOf(id), byGroup = new Map();
   for (const s of look.screens) byGroup.set(s.group, [...(byGroup.get(s.group) || []), s]);
   /** The first one stays. */
-  let groups = [...byGroup.values()].map(screens => ({ name: screens[0].name, screens }));
+  let groups = [...byGroup.values()].map((screens, i) => ({ name: i ? screens[0].name : from, screens }));
   const pictures = new Map(), body = el('div', { class: 'groups' }), status = el('span', { role: 'status', class: 'dim' });
   const button = el('button', { type: 'button', class: 'accept', onclick: go });
   let working = false, focus = null;
@@ -206,7 +206,7 @@ export async function splitDialog(id) {
       paintScreens(c, id, look, { W: 132, H: 100, only: [s.id] }).catch(() => {});
     }
     const b = el('button', { type: 'button', class: 'screen', 'data-id': s.id, 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: `${s.name}: elegir su proyecto`, disabled: working }, pictures.get(s.id), el('span', {}, s.name));
-    b.addEventListener('click', () => menu(b, groups.map((x, i) => ({ label: i ? x.name || 'Sin título' : `Se queda en «${from}»`, checked: x === g, run: () => put(s, g, x) }))
+    b.addEventListener('click', () => menu(b, groups.map((x, i) => ({ label: x.name.trim() || 'Sin título', checked: x === g, run: () => put(s, g, x) }))
       .concat({ label: 'A otro proyecto nuevo', checked: false, run: () => put(s, g, null) })));
     return b;
   }
@@ -221,8 +221,8 @@ export async function splitDialog(id) {
   function paint() {
     const news = groups.length - 1;
     body.replaceChildren(...groups.map((g, i) => el('section', { class: i ? 'group-card' : 'group-card stays' },
-      el('header', {}, i ? el('input', { value: g.name, maxLength: 80, 'aria-label': 'Nombre del proyecto nuevo', disabled: working, oninput() { g.name = this.value; } }) : el('h3', {}, `Se queda en «${from}»`),
-        el('span', { class: 'dim' }, g.screens.length ? plural(g.screens.length, 'pantalla', 'pantallas') : 'vacío')),
+      el('header', {}, el('input', { value: g.name, maxLength: 80, 'aria-label': i ? 'Nombre del proyecto nuevo' : 'Nombre de este proyecto', disabled: working, oninput() { g.name = this.value; } }),
+        el('span', { class: 'dim' }, i ? 'nuevo' : 'este proyecto')),
       el('div', { class: 'screens' }, g.screens.map(s => tile(s, g))))));
     button.textContent = news > 1 ? `Crear ${news} proyectos` : 'Crear 1 proyecto';
     button.disabled = working || !news;
@@ -230,10 +230,10 @@ export async function splitDialog(id) {
     if (focus) body.querySelector(`[data-id="${focus}"]`)?.focus();
     focus = null;
   }
-  const each = el('button', { type: 'button', class: 'small', onclick() { groups = look.screens.map(s => ({ name: s.name, screens: [s] })); paint(); } }, 'Cada pantalla por separado');
+  const each = el('button', { type: 'button', class: 'small', onclick() { groups = look.screens.map((s, i) => ({ name: i ? s.name : from, screens: [s] })); paint(); } }, 'Cada pantalla por separado');
   const none = el('button', { type: 'button', class: 'small', onclick() { groups = [{ name: from, screens: [...look.screens] }]; paint(); } }, 'Todas juntas');
   const d = open('split', `Dividir «${from}»`, [
-    el('p', { class: 'note' }, groups.length > 1 ? 'Están agrupadas las pantallas que comparten colores o imágenes. Toca una para llevarla a otro grupo.' : 'Todas las pantallas comparten colores, así que parecen del mismo diseño. Toca una para llevarla a otro proyecto.'),
+    el('p', { class: 'note' }, groups.length > 1 ? 'Cada grupo será un proyecto: van juntas las pantallas que comparten colores o imágenes. Toca una para llevarla a otro grupo.' : 'Todas las pantallas comparten colores, así que parecen del mismo diseño. Toca una para llevarla a otro proyecto.'),
     conflictNote(state.projects.get(id)), el('div', { class: 'split-tools' }, each, none), body],
   [status, el('button', { type: 'button', class: 'quiet', onclick: () => d.close() }, 'Cancelar'), button]);
   d.addEventListener('cancel', e => { if (working) e.preventDefault(); });
@@ -255,6 +255,8 @@ export async function splitDialog(id) {
     }
     working = false;
     if (done.length < todo.length) { status.textContent = done.length ? `${plural(done.length, 'proyecto creado', 'proyectos creados')}. Lo demás sigue en su sitio.` : ''; return paint(); }
+    const kept = groups[0].name.trim();
+    if (kept && kept !== from) await act({ cmd: 'rename', id, name: kept });
     d.close();
     notify(done.length > 1 ? `Se han creado ${done.length} proyectos.` : `Se ha creado «${done[0].name}».`, project ? { action: 'Ver los proyectos', run: () => { location.href = '/'; } } : {});
   }
