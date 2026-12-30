@@ -7,7 +7,9 @@ import { initProps } from './props.js';
 import { initAgent, focusPrompt as writePrompt } from './agent.js';
 import { openExport } from './export.js';
 import { initImages } from './images.js';
-import { copyNodes, pasteOps, topmost, isAuto, newId, inAuto } from './tree.js';
+import { initComponents, makeComponent, removeLayers } from './components.js';
+import { duplicateOps } from './parts.js';
+import { copyNodes, pasteOps, topmost, isAuto, newId } from './tree.js';
 import { intersects, union } from './geometry.js';
 import { el, icon, menu, closePopover, popoverOpen } from './dom.js';
 
@@ -153,7 +155,7 @@ const KEYS = [
   ['Herramientas', [['V', 'Seleccionar'], ['F', 'Marco'], ['R', 'Rectángulo'], ['O', 'Elipse'], ['T', 'Texto'], ['A', 'Escribir al agente'], ['B', 'Alternar original y borrador']]],
   ['Seleccionar', [['Ctrl+clic', 'Seleccionar en profundidad'], ['Doble clic, Intro', 'Entrar en un marco o editar un texto'], ['Esc', 'Cancelar, salir del marco, deseleccionar'], ['Ctrl+A', 'Seleccionar todo en el marco']]],
   ['Mover y dibujar', [['Flechas', 'Mover 1 (con Mayús, 10); en una fila o pila, reordenar'], ['Mayús al arrastrar', 'Mantener eje o proporción'], ['Alt al arrastrar', 'Sin guías; al redimensionar, desde el centro'], ['Ctrl al arrastrar', 'En una fila o pila, meter en el marco bajo el puntero']]],
-  ['Editar', [['Ctrl+Z', 'Deshacer'], ['Ctrl+Mayús+Z', 'Rehacer'], ['Ctrl+D', 'Duplicar'], ['Ctrl+C, Ctrl+X, Ctrl+V', 'Copiar, cortar, pegar'], ['Supr', 'Borrar'], ['F2', 'Renombrar'], ['Ctrl+Mayús+H', 'Mostrar u ocultar']]],
+  ['Editar', [['Ctrl+Z', 'Deshacer'], ['Ctrl+Mayús+Z', 'Rehacer'], ['Ctrl+D', 'Duplicar'], ['Ctrl+Alt+K', 'Crear un componente'], ['Ctrl+C, Ctrl+X, Ctrl+V', 'Copiar, cortar, pegar'], ['Supr', 'Borrar'], ['F2', 'Renombrar'], ['Ctrl+Mayús+H', 'Mostrar u ocultar']]],
   ['Vista', [['Espacio, Botón central', 'Desplazar la vista'], ['Ctrl+rueda', 'Zoom'], ['Mayús+1', 'Ver todo'], ['Mayús+2', 'Ver la selección'], ['Ctrl+.', 'Ver solo el lienzo'], ['?', 'Esta ayuda']]],
 ];
 const keys = combo => combo.split(', ').flatMap((c, i) => [i > 0 && ', ', ...c.split('+').flatMap((k, j) => [j > 0 && '+', el('kbd', {}, k)])]);
@@ -171,15 +173,14 @@ function help() {
 async function remove() {
   if (readOnly()) return S.sayReadOnly();
   const ids = rootsSelected();
-  if (ids.length && online()) await apply(ids.map(id => ({ op: 'delete', id })), 'Borrar');
+  if (ids.length && online()) await removeLayers(ids);
 }
 async function duplicate() {
   if (readOnly()) return S.sayReadOnly();
   await C.flushNudge();
-  const t = doc().tree, ids = rootsSelected();
-  const ops = ids.map(id => ({ op: 'duplicate', id, newId: newId(), ...(inAuto(t, id) ? {} : { dx: 16, dy: 16 }) }));
+  const ops = duplicateOps(doc().tree, rootsSelected());
   const r = await apply(ops, 'Duplicar');
-  if (r.ok && ops.length) select(ops.map(o => o.newId));
+  if (r.ok && ops.length) select(r.ids);
 }
 function selectAll() {
   const d = doc();
@@ -202,7 +203,7 @@ addEventListener('keydown', e => {
   if (mod) {
     run = {
       z: e.shiftKey ? redo : undo, y: redo, d: duplicate, a: selectAll, 0: () => C.zoomTo(1), '+': () => C.zoomBy(1.25), '=': () => C.zoomBy(1.25), '-': () => C.zoomBy(0.8),
-      '.': togglePanels, h: e.shiftKey && (() => { const v = selected(); if (v.length) apply(v.map(n => ({ op: 'update', id: n.id, set: { visible: !v.every(x => x.visible) } })), 'Visibilidad'); }),
+      '.': togglePanels, k: e.altKey && (() => makeComponent()), h: e.shiftKey && (() => { const v = selected(); if (v.length) apply(v.map(n => ({ op: 'update', id: n.id, set: { visible: !v.every(x => x.visible) } })), 'Visibilidad'); }),
     }[k];
   } else if (e.altKey) return;
   else if (e.code === 'Space' && !onControl) run = () => C.holdSpace(true);
@@ -252,7 +253,7 @@ addEventListener('paste', async e => {
   if (data?.bloodfg === 1 && data.at && typeof data.at === 'object') {
     const rects = Object.values(data.at).filter(r => r && [r.x, r.y, r.w, r.h].every(Number.isFinite)), box = union(rects);
     const far = box && !intersects({ ...box, x: box.x + shift, y: box.y + shift }, view);
-    made = box && pasteOps(data, parent, origin, isAuto(f), far ? Math.round(mid.x - box.x - box.w / 2) : shift, far ? Math.round(mid.y - box.y - box.h / 2) : shift, d.tokens);
+    made = box && pasteOps(data, parent, origin, isAuto(f), far ? Math.round(mid.x - box.x - box.w / 2) : shift, far ? Math.round(mid.y - box.y - box.h / 2) : shift, d.tokens, d.tree);
   } else {
     const id = newId(), t = text.replace(/\r\n?/g, '\n').slice(0, 10000);
     made = { roots: [id], ops: [{ op: 'create', node: { id, type: 'text', parent, name: t.trim().split('\n')[0].slice(0, 40) || 'Texto', text: t, x: Math.round(mid.x - origin.x), y: Math.round(mid.y - origin.y) } }] };
@@ -266,6 +267,7 @@ addEventListener('paste', async e => {
 C.initCanvas(q('#stage'));
 initImages(q('#stage'), { spot: C.dropSpot, middle: C.center });
 initLayers(q('#layers'));
+initComponents(q('#layers'));
 initProps(q('#props'));
 initAgent(q('#agent'));
 setTool('select');

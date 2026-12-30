@@ -272,6 +272,89 @@ const groups = {
     return [p, server];
   },
 
+  async parts() {
+    const server = await testServer(), p = await openPage(server.url, 'parts');
+    const pick = async (...ids) => { await p.js(`S.select(${JSON.stringify(ids)})`); await sleep(40); };
+    const has = (code, what) => p.until(code, what), kids = id => `doc().nodes.filter(n => n.parent === '${id}')`, toast = () => p.js("return document.querySelector('#toast').textContent");
+    const act = (ops) => p.js(`const r = await S.apply(${JSON.stringify(ops)}, 'x'); if (!r.ok) throw new Error(r.error.message); return r.ids`);
+    const labels = "[...document.querySelectorAll('.part-row .part-name')].map(x => x.textContent).join()";
+    // from a frame, with the keyboard; then the panel
+    await pick('h1'); await p.js("document.querySelector('#canvas').focus()"); await p.key('k', 'ctrl', 'alt'); await has("doc().tree.byId.get('h1').component === 'main'", 'a component');
+    await p.press('#tab-parts'); await has(`${labels} === 'Hora 20:30'`, 'it is listed'); await p.js("window.bloodfgTheme.set('light')"); await p.shot('parts-one');
+    // a click inserts, a drag drops it in a frame
+    await pick(); await p.press('.part-item'); await has("S.selected()[0]?.source === 'h1' && S.selected()[0].parent === ''", 'inserted');
+    const [free] = await p.selected();
+    const from = await p.on('.part-item'); await p.drag(...from, ...await p.at(120, 480), { hold: () => p.shot('parts-drag') }); await has(`S.selected()[0]?.source === 'h1' && S.selected()[0].id !== '${free}'`, 'dropped');
+    const [dropped] = await p.selected(); assert.deepEqual(await p.js(`const n = doc().tree.byId.get('${dropped}'); return [n.parent, n.x, n.y]`), ['screen', 80, 460]);
+    assert.equal(await p.js(`return ${kids(dropped)}[0].text`), '20:30');
+    // own changes survive those of the component, and are forgotten with a button
+    const label = await p.js(`return ${kids(free)}[0].id`);
+    await act([{ op: 'update', id: label, set: { text: 'Propio' } }]); await pick('h1'); await p.press('#props [data-k=radius]'); await p.js("document.querySelector('#props [data-k=radius]').select()"); await p.type('19'); await p.key('Enter');
+    await act([{ op: 'update', id: 't1', set: { text: '22:00', fontSize: 20 } }]);
+    assert.deepEqual(await p.js(`return ['${free}', '${dropped}'].map(id => [doc().tree.byId.get(id).radius, ${kids('ID').replace("'ID'", 'id')}[0].text, ${kids('ID').replace("'ID'", 'id')}[0].fontSize])`), [[19, 'Propio', 20], [19, '22:00', 20]]);
+    await pick(free); await p.shot('parts-instance'); await p.press('.part-props [data-k=reset]'); await has(`doc().tree.byId.get('${label}').text === '22:00'`, 'reset');
+    await p.press('.part-props [data-k=go-main]'); await has("state.selection.has('h1')", 'go to the component');
+    // rename in the panel
+    await p.press('.part-item'); await sleep(150); await p.key('z', 'ctrl'); await p.js("document.querySelector('.part-item').focus()"); await p.key('F2'); await has("document.querySelector('.part-rename')", 'rename'); await p.type('Botón hora'); await p.key('Enter');
+    await has(`${labels} === 'Botón hora' && doc().tree.byId.get('${free}').name === 'Botón hora'`, 'renamed, and its instances');
+    // a layer of an instance cannot be deleted, so it hides; and nothing can be dropped in it
+    await pick(label); await p.js("document.querySelector('#canvas').focus()"); await p.key('Delete'); await has(`doc().tree.byId.get('${label}').visible === false`, 'hidden'); assert.match(await toast(), /no se borran/); await p.key('z', 'ctrl');
+    // copy and paste of a component is an instance; duplicate too
+    await pick('h1'); await p.key('d', 'ctrl'); await has("S.selected()[0]?.source === 'h1'", 'duplicate is an instance'); await p.key('z', 'ctrl'); await has("!S.selected()[0] || S.selected()[0].id === 'h1'");
+    const clip = type => `document.dispatchEvent(new ClipboardEvent('${type}', { clipboardData: window.clip ||= new DataTransfer(), bubbles: true, cancelable: true }));`;
+    await p.js(`S.select(['row']); document.querySelector('#canvas').focus(); ${clip('copy')} ${clip('paste')}`); await has("S.selected()[0] && S.selected()[0].id !== 'row' && S.selected()[0].parent === 'screen'", 'pasted');
+    assert.deepEqual(await p.js("const id = S.selected()[0].id; return doc().nodes.filter(n => n.parent === id).map(n => [n.component, n.source])"), [['', ''], ['', 'h1'], ['', '']]); await p.key('Delete');
+    // several layers of other types
+    await pick('box', 'dot'); await p.press('.part-props [data-k=make]'); await has("S.selected()[0]?.component === 'main' && doc().nodes.filter(n => n.parent === S.selected()[0].id).length === 2", 'wrapped');
+    const [wrap] = await p.selected(); assert.deepEqual(await p.js("return ['box', 'dot'].map(id => { const r = doc().resById.get(id); return [r.x, r.y, r.w, r.h]; })"), [[24, 220, 200, 90], [270, 440, 160, 160]], 'nothing moves');
+    // another component in its place, and back
+    await pick(free); await p.press('.part-props [data-k=swap]'); await p.button('Componente', '.menu'); await has(`doc().tree.byId.get('${free}').source === '${wrap}'`, 'swapped'); await p.key('z', 'ctrl'); await has(`doc().tree.byId.get('${free}').source === 'h1'`);
+    // deleting it with instances asks first
+    const n = await p.js('return doc().nodes.length');
+    await pick('h1'); await p.js("document.querySelector('#canvas').focus()"); await p.key('Delete'); await has("document.querySelector('dialog.ask-box')", 'asks'); await p.shot('parts-delete'); await p.button('Cancelar', '.ask-box'); assert.equal(await p.js('return doc().nodes.length'), n);
+    await p.key('Delete'); await p.button('Separar y borrar', '.ask-box'); await has(`!doc().tree.byId.has('h1') && doc().tree.byId.get('${free}').source === ''`, 'detached and deleted'); await p.js("document.querySelector('#canvas').focus()"); await p.key('z', 'ctrl'); await has("doc().tree.byId.has('h1')");
+    // detach
+    await pick(dropped); await p.press('.part-props [data-k=detach]'); await has(`doc().tree.byId.get('${dropped}').source === ''`, 'detached');
+    // the agent finds what is repeated
+    await p.js("S.select(['row'])"); await act([{ op: 'detach', id: free }]); await act([{ op: 'detach', id: 'h1' }]);
+    await p.press('#tab-parts'); await p.button('Armar componentes', '.parts'); await has("state.view !== 'main' && !state.talks.get(state.view)?.run && state.diffs[state.view]?.changed.length", 'the draft');
+    assert.ok(!(await p.js("return document.querySelector('.log').textContent")).includes('FALTA')); await p.shot('parts-agent');
+    await p.button('Aceptar', '#agent'); await has("state.view === 'main' && doc().tree.byId.get('h0').source === 'h1'", 'accepted'); assert.equal(await p.js("return doc().tree.byId.get('h0').overrides.includes('fill')"), true);
+    return [p, server];
+  },
+
+  async variants() {
+    const server = await testServer(), p = await openPage(server.url, 'variants');
+    const pick = async (...ids) => { await p.js(`S.select(${JSON.stringify(ids)})`); await sleep(40); };
+    const has = (code, what) => p.until(code, what), node = id => `doc().tree.byId.get('${id}')`, toast = () => p.js("return document.querySelector('#toast').textContent");
+    const write = async (k, v) => { await p.press(`.part-props [data-k="${k}"]`); await p.js(`document.querySelector('.part-props [data-k="${k}"]').select()`); await p.type(v); await p.key('Enter'); };
+    const act = ops => p.js(`const r = await S.apply(${JSON.stringify(ops)}, 'x'); if (!r.ok) throw new Error(r.error.message); return r.ids`);
+    const before = await p.js("return ['h0', 'h2', 'dot'].map(id => doc().resById.get(id).x)");
+    await act([{ op: 'component', id: 'h1', name: 'Hora' }, { op: 'convert', id: 'h2', component: 'h1' }]);
+    // a copy to edit; the design keeps an instance where the component was
+    await pick('h1'); await p.press('.part-props [data-k=variant]'); await has("S.selected()[0]?.variant === 'Estado=activo'", 'the new variant'); assert.match(await toast(), /quedó una instancia/);
+    const [active] = await p.selected(), set = await p.js("return S.selected()[0].parent");
+    assert.deepEqual(await p.js("return ['h0', 'h2', 'dot'].map(id => doc().resById.get(id).x)"), before); assert.equal(await p.js("return doc().tree.kids.get('row').length"), 3);
+    await act([{ op: 'update', id: active, set: { fill: '$vino' } }]); await act([{ op: 'update', id: await p.js(`return doc().tree.kids.get('${active}')[0]`), set: { fill: '#ffffff' } }]);
+    // choose it on an instance: its text stays
+    await pick('h2'); await p.press('[data-k="variant-Estado"]'); await p.button('activo', '.menu'); await has(`${node('h2')}.source === '${active}'`, 'variant chosen'); assert.equal((await p.node('t2')).text, '21:00'); assert.equal((await p.node('t2')).fill, '#ffffff');
+    // properties and values of the group
+    await pick(set); await p.press('.part-props [data-k=property]'); await has(`${node(active)}.variant === 'Estado=activo, Tamaño=normal'`, 'a property'); await write('prop-Tamaño', 'Medida'); await has(`${node(active)}.variant.includes('Medida=normal')`, 'renamed');
+    await write('value-Estado-activo', 'elegida'); await has(`${node(active)}.variant.startsWith('Estado=elegida')`, 'value renamed');
+    await p.press('.part-props [data-k=variant]'); await has("S.selected()[0]?.variant.startsWith('Estado=activo')", 'one more'); await write('value-Medida', 'grande'); await has("S.selected()[0].variant === 'Estado=activo, Medida=grande'", 'a new value');
+    // one that is not there: the nearest, and it says so; twice the same: refused
+    await pick('h2'); await p.press('[data-k="variant-Medida"]'); await p.button('grande', '.menu'); await has(`${node('h2')}.source !== '${active}'`); await sleep(100); assert.match(await toast(), /No hay una variante con Medida «grande»/);
+    await pick(active); await write('value-Estado', 'normal'); await has("document.querySelector('#toast.bad')", 'refused'); assert.match(await toast(), /Ya hay una variante «normal · normal»/); assert.equal((await p.node(active)).variant, 'Estado=elegida, Medida=normal');
+    // the panel, and the group on the canvas
+    await p.press('#tab-parts'); await p.press('.part-row .twist'); await has("document.querySelectorAll('.part-row.sub').length === 3", 'its variants'); await pick(set); await p.js("(await import('/js/canvas.js')).fit()"); await p.js("window.bloodfgTheme.set('light')"); await sleep(150); await p.shot('variants-light');
+    await p.js("window.bloodfgTheme.set('dark')"); await sleep(150); await p.shot('variants-dark'); await pick('h2'); await p.press('#tab-layers'); await p.shot('variants-instance-dark'); await p.js("window.bloodfgTheme.set('light')");
+    // a value in use is not deleted silently
+    await pick(set); await p.press('.part-props [data-k="drop-Medida-grande"]'); await has("document.querySelector('dialog.ask-box')", 'asks'); await p.button('Separar y borrar', '.ask-box'); await has(`${node('h2')}.source === '' && doc().tree.kids.get('${set}').length === 2`, 'value deleted');
+    await p.js("document.querySelector('#canvas').focus()"); await pick(active); await p.key('d', 'ctrl'); await has(`doc().tree.kids.get('${set}').length === 3`, 'the copy of a variant is another one');
+    await pick(set); await p.press('.part-props [data-k=ungroup]'); await has(`!doc().tree.byId.has('${set}') && ${node(active)}.component === 'main'`, 'ungrouped');
+    return [p, server];
+  },
+
   async painting() {
     const server = await testServer({ empty: true }), p = await openPage(server.url, 'painting');
     const node = (id, parent, more) => ({ op: 'create', node: { id, parent, type: 'frame', x: 0, y: 0, ...more } });

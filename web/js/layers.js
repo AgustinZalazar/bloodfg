@@ -2,6 +2,7 @@
 import { state, on, doc, readOnly, select, apply, rootsSelected, sayReadOnly } from './store.js';
 import { layerRows, reparentOps, subtree, kidsOf, chain } from './tree.js';
 import { el, icon, iconFor, TYPE } from './dom.js';
+import { roleOf, variantLabel, isClosed } from './parts.js';
 import { hoverLayer, reveal, enterNode } from './canvas.js';
 
 const ROW = 28;
@@ -64,16 +65,16 @@ function draw() {
 
 function row(d, r, i, mark) {
   const n = d.tree.byId.get(r.id), on = state.selection.has(r.id);
-  const name = n.name === n.type ? TYPE[n.type] : n.name; // the engine names unnamed layers after their type
+  const part = roleOf(d.tree, n), name = part === 'variant' ? variantLabel(n.variant) : n.name === n.type ? TYPE[n.type] : n.name; // the engine names unnamed layers after their type
   const node = el('div', {
-    id: `layer-${r.id}`, role: 'treeitem', class: `layer${on ? ' on' : ''}${n.visible ? '' : ' off'}${r.id === at ? ' at' : ''}`,
+    id: `layer-${r.id}`, role: 'treeitem', class: `layer${on ? ' on' : ''}${part && ' part'}${n.visible ? '' : ' off'}${r.id === at ? ' at' : ''}`,
     'aria-level': r.depth + 1, 'aria-selected': String(on), 'aria-setsize': r.size, 'aria-posinset': r.pos,
     'aria-expanded': r.kids ? String(r.open) : null,
-    'aria-label': `${name}, ${TYPE[n.type]}${n.visible ? '' : ', oculta'}${mark === '+' ? ', añadida' : mark ? ', cambiada' : ''}`,
+    'aria-label': `${name}, ${{ main: 'componente', variant: 'variante', set: 'grupo de variantes', instance: 'instancia' }[part] || TYPE[n.type]}${n.visible ? '' : ', oculta'}${mark === '+' ? ', añadida' : mark ? ', cambiada' : ''}`,
     onpointerdown: e => press(e, r), onpointerenter: () => { if (!drag) hoverLayer(r.id); },
   },
   el('button', { class: 'twist', type: 'button', tabindex: -1, 'aria-hidden': 'true', onclick: () => toggle(r.id) }, r.kids ? icon(r.open ? 'open' : 'closed') : ''),
-  icon(iconFor(n)),
+  icon({ main: 'component', variant: 'component', set: 'set', instance: 'instance' }[part] || iconFor(n)),
   el('span', { class: 'layer-name' }, name),
   mark && el('span', { class: `sign ${mark === '+' ? 'add' : 'chg'}` }, mark),
   el('button', { class: 'see', type: 'button', tabindex: -1, title: n.visible ? 'Ocultar' : 'Mostrar', 'aria-label': `${n.visible ? 'Ocultar' : 'Mostrar'} ${name}`, onclick: () => setVisible([r.id], !n.visible) }, icon(n.visible ? 'eye' : 'hidden')));
@@ -178,7 +179,7 @@ function target(y) {
   const i = Math.max(0, Math.min(rows.length - 1, Math.floor(y / ROW))), r = rows[i];
   if (!r || moving.has(r.id)) return null;
   const f = y / ROW - i, n = t.byId.get(r.id);
-  if (n.type === 'frame' && f > 0.25 && (f < 0.75 || r.open)) return { into: r.id, parent: r.id, before: null, row: i };
+  if (n.type === 'frame' && !isClosed(t, r.id) && f > 0.25 && (f < 0.75 || r.open)) return { into: r.id, parent: r.id, before: null, row: i };
   const list = kidsOf(t, n.parent);
   if (f < 0.5) return { parent: n.parent, before: list[list.indexOf(r.id) + 1] ?? null, row: i, depth: r.depth };
   return { parent: n.parent, before: r.id, row: i + 1, depth: r.depth };

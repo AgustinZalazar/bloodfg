@@ -23,6 +23,11 @@ if (prompt.includes('lento')) {
     say({ tool: 'mcp__bloodfg__create_nodes', input: { nodes: [{ name: `Paso ${i + 1}` }] } });
     await wait(400);
   }
+} else if (prompt.startsWith('Armar componentes')) {
+  if (!prompt.includes('make_components once')) say({ text: 'FALTA lo que se repite' });
+  await apply([{ op: 'component', id: 'h1', name: 'Hora' }, { op: 'convert', id: 'h0', component: 'h1' }, { op: 'convert', id: 'h2', component: 'h1' }]);
+  say({ tool: 'mcp__bloodfg__make_components', input: { components: [{ name: 'Hora' }] } });
+  say({ text: 'Las tres horas son ahora un componente.' });
 } else if (prompt.includes('cambia')) {
   const title = nodes.find(n => n.id === 'title'), old = nodes.find(n => n.id === 'dot');
   await apply([{ op: 'update', id: 'title', set: { text: `${title.text}!`, fontSize: 30 } }]);
