@@ -2,17 +2,29 @@
   "name": "bloodfg",
   "version": "0.1.0",
   "private": true,
+  "description": "Editor de diseño donde tú y una IA editan el mismo documento",
+  "homepage": "https://github.com/AgustinZalazar/bloodfg",
+  "author": "AgustinZalazar",
+  "main": "desktop/main.mjs",
   "license": "MIT",
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "start": "node server/src/main.mjs",
-    "test": "node --test --test-timeout=60000 \"server/test/*.test.mjs\" \"web/test/*.test.mjs\"",
+    "test": "node --test --test-timeout=60000 \"server/test/*.test.mjs\" \"web/test/*.test.mjs\" \"desktop/test/*.test.mjs\"",
+    "app": "electron .",
+    "dist": "electron-builder --publish never",
     "mcp-config": "node --no-warnings server/src/mcp-config.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
     "ws": "^8.23.4",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0"
   }
 }

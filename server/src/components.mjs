@@ -108,8 +108,10 @@ function differs(t, a, b) {
   const walk = (/** @type {Node} */ x, /** @type {Node} */ y, /** @type {string} */ at) => {
     for (const f of STYLE) if (x[f] !== y[f]) out.push(`${at}${f} ${y[f] === '' ? 'none' : y[f]}`);
     const p = t.kidsOf(x), q = t.kidsOf(y);
-    if (p.map(n => n.type).join() !== q.map(n => n.type).join()) out.push(`${at}other layers`);
-    else p.forEach((n, i) => walk(n, q[i], `${n.type}: `));
+    if (p.map(n => n.type).join() !== q.map(n => n.type).join()) {
+      const extra = (/** @type {Node[]} */ big, /** @type {Node[]} */ small) => { let i = 0; return big.filter(n => !(i < small.length && t.fits(small[i], n) && ++i)).map(n => `"${n.name}"`).join(', '); };
+      out.unshift(at + (t.fits(x, y) ? `also has ${extra(q, p)}` : t.fits(y, x) ? `lacks ${extra(p, q)}` : 'other layers'));
+    } else p.forEach((n, i) => walk(n, q[i], `${n.type}: `));
   };
   walk(a, b, '');
   return out.slice(0, 5).join(', ');
@@ -119,6 +121,7 @@ const TASK = `This is the task "make components". Use only what is below, which 
 - In your first message call make_components once, with every group that is really one repeated piece: cards, rows, tabs, buttons, cells. Leave out a group whose pieces only happen to have the same structure, and ids that do not belong.
 - Name each component after what it is, in the language of the document and not after the content of one piece: "Fila de pedido", not "Pedido 10482".
 - Differences in texts, icons, sizes and colors are kept by each instance: nothing changes in how the design looks. Use "variants" instead of "ids" only when the looks are states or kinds of the piece that will be used again (active and inactive tab, free and taken slot), with one property and short values. A color that depends on the content of one piece is not a variant.
+- A piece that "also has" or "lacks" a layer (a menu option with a counter) belongs like the others: put it in, in the variant that it looks like. The layer goes in the component and stays hidden where it was not.
 - "holds" names the groups that are inside the pieces of this one. When the pieces that one row holds are in different states (a grid of slots), make only the inner component, with variants, and leave the row out. For a list of records (a table) make the row, and leave out what it holds.
 - Do not change, move or redraw anything else. Then finish with one or two sentences: which components there are and, if a piece was refused, which one. Do not check further.`;
 

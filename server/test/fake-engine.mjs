@@ -63,7 +63,7 @@ export function fakeEngine() {
       case 'doc': { const d = get(r.target); return { rev: d.rev, nodes: d.nodes, tokens: d.tokens }; }
       case 'resolve': { const d = get(r.target); return { rev: d.rev, nodes: resolve(d) }; }
       case 'undo': case 'redo': return { rev: main.rev, done: false, label: '' };
-      case 'draft_new': if (drafts.has(r.id)) throw new Err('duplicate_id', 'That draft exists.'); drafts.set(r.id, { ...structuredClone(main), next: 1, ops: [], label: r.label, base: main.rev }); return { id: r.id };
+      case 'draft_new': if (drafts.has(r.id)) throw new Err('duplicate_id', 'That draft exists.'); drafts.set(r.id, { ...structuredClone(r.file ? { ...doc(), nodes: r.file.nodes, tokens: r.file.tokens } : main), next: 1, ops: [], label: r.label, base: main.rev }); return { id: r.id };
       case 'draft_list': return { drafts: [...drafts].map(([id, d]) => ({ id, label: d.label, baseRev: d.base, ops: d.ops.length })) };
       case 'draft_diff': { const d = get(r.id), m = new Set(main.nodes.map(n => n.id)); return { added: d.nodes.filter(n => !m.has(n.id)).map(n => n.id), removed: [], changed: [] }; }
       case 'draft_accept': { const d = get(r.id); apply(main, d.ops, `${r.id}_`); drafts.delete(r.id); return { rev: ++main.rev }; }

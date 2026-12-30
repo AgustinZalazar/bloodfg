@@ -93,10 +93,19 @@ class Thumb extends Renderer {
   }
   paint() { if (this.job && this.canvas.isConnected) this.show(...this.job); } // a font or a picture arrived
 }
+const luminance = hex => { const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255); return 0.2126 * r ** 2.2 + 0.7152 * g ** 2.2 + 0.0722 * b ** 2.2; };
 /** What is behind it in the design, so that light texts can be read. */
 function backdrop(d, id) {
   for (const up of chain(d.tree, id).slice(0, -1).reverse()) { const f = d.resById.get(up)?.fill; if (f && f.length === 7) return f; }
-  return '#ffffff';
+  // Alone on the page and without a background: the opposite of what is written in it.
+  const inside = new Set([id]);
+  let light = 0, dark = 0;
+  for (const n of d.res) {
+    if (n.id !== id && !(inside.has(n.parent) && inside.add(n.id))) continue;
+    if (n.id === id && (n.gradient || n.image || n.fill?.length === 7)) return '#ffffff';
+    if ((n.type === 'text' || n.type === 'icon') && n.fill) { if (luminance(n.fill) > 0.4) light++; else dark++; }
+  }
+  return light > dark ? '#1b1d21' : '#ffffff';
 }
 const thumbs = new Map(); // key of its row -> { canvas, thumb, sig }
 function thumbnail(d, id, key, w = 56, h = 40) {

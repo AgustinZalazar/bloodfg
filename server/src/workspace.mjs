@@ -5,6 +5,7 @@ import { AgentPool } from './agents.mjs';
 import { Projects, cleanName } from './projects.mjs';
 import { migrate } from './migrate.mjs';
 import { Project, pictureOf } from './project.mjs';
+import { countDrafts } from './drafts.mjs';
 import { Refusal } from './refusal.mjs';
 import { screensOf, transfer } from './transfer.mjs';
 
@@ -115,7 +116,7 @@ export class Workspace {
     const p = this.rooms.get(e.id);
     return {
       id: e.id, name: e.name, created: e.created, modified: e.modified, trashed: e.trashed, imported: !!e.from,
-      thumb: e.thumb, fresh: !!e.thumb && e.thumb === e.key, drafts: p?.drafts().length ?? 0, working: p?.working ?? 0, problem: this.problems.get(e.id) ?? '',
+      thumb: e.thumb, fresh: !!e.thumb && e.thumb === e.key, drafts: p?.openDrafts().length ?? countDrafts(this.disk.path(e.id)), working: p?.working ?? 0, problem: this.problems.get(e.id) ?? '',
     };
   }
 
@@ -163,10 +164,9 @@ export class Workspace {
     return { ok: true, project: this.view(this.disk.get(id)) };
   }
 
-  /** Drafts are not on the disk, so whoever sends it to the trash has to know how many are lost. @param {any} req */
+  /** Its drafts stay with it. An AI that is working stops. @param {any} req */
   trash(req) {
-    const e = this.disk.get(req.id), p = this.rooms.get(e.id), drafts = p?.drafts().length ?? 0;
-    if (drafts > (Number(req.drafts) || 0)) throw new Refusal('drafts_open', `The project has ${drafts} open draft(s), which would be lost. Say "drafts": ${drafts} to go on.`);
+    const e = this.disk.get(req.id), p = this.rooms.get(e.id);
     if (p) p.store.flush(); // if it fails, nothing else happens
     this.disk.set(e.id, { trashed: Date.now() });
     if (p) this.shut(p, 'The project was sent to the trash.').catch(err => console.error(err));

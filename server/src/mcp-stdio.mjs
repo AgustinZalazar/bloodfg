@@ -266,7 +266,7 @@ tool('make_components', 'Turn repeated pieces into components',
 const ACTIONS = /** @type {const} */ (['swap', 'reset', 'detach', 'make', 'group_variants', 'new_variant', 'set_values', 'add_property', 'rename_property', 'rename_value', 'delete_property', 'delete_value']);
 tool('edit_components', 'Edit components and variants',
   `Changes the links, not the drawing: to change every instance use update_nodes on the component. Actions and what they need:
-- swap: id (an instance), component and/or variant. Layers with the same name and type keep their texts and colors
+- swap: id (an instance), component and/or variant. Layers with a clear counterpart (same name and type) keep their texts and colors
 - reset: id (an instance or a layer in it), forgets its changes. detach: id, an instance becomes ordinary nodes
 - make: id (a frame), name. The frame becomes a component
 - group_variants: ids (components), name, values (one "State=active" per id). They become variants of one component. With id, adds them to that group

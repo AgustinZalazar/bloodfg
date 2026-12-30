@@ -100,6 +100,18 @@ export function componentTests({ test, engine, ok, bad, apply, create, doc, boxe
     ok(apply(e, [{ op: 'delete', id: 'c', detach: true }])); sound(e); assert.equal(node(e, first).text, 'Deep');
   });
 
+  test('swap pairs layers with other names when there is no doubt', () => {
+    const e = engine();
+    const part = (id, x, kids) => [create({ type: 'frame', id, x, w: 100, h: 40, layout: 'row' }), ...kids.map(([k, type, name, more]) => create({ type, id: k, name, parent: id, ...more })), { op: 'component', id }];
+    ok(apply(e, [...part('p', 0, [['p1', 'text', 'Title', { text: 'One' }], ['p2', 'icon', 'Arrow', { icon: 'house' }]]), ...part('q', 200, [['q1', 'text', 'Label', { text: 'Two' }], ['q2', 'icon', 'Mark', { icon: 'house' }]]),
+      ...part('z', 400, [['z1', 'text', 'Label', { text: 'Three' }], ['z2', 'text', 'Other', { text: 'Four' }]]),
+      { op: 'instance', id: 'i', component: 'p', y: 100, overrides: { p1: { text: 'Mine' }, p2: { icon: 'star' } } }]));
+    const kids = () => doc(e).nodes.filter(n => n.parent === 'i').map(n => [n.type, n.source, n.text || n.icon]);
+    ok(apply(e, [{ op: 'swap', id: 'i', component: 'q' }])); assert.deepEqual(kids(), [['text', 'q1', 'Mine'], ['icon', 'q2', 'star']]);
+    ok(apply(e, [{ op: 'swap', id: 'i', component: 'z' }])); assert.deepEqual(kids(), [['text', 'z1', 'Mine'], ['text', 'z2', 'Four']], 'the same name first, and the rest is not guessed');
+    ok(apply(e, [{ op: 'swap', id: 'i', component: 'p' }])); assert.deepEqual(kids(), [['text', 'p1', 'One'], ['icon', 'p2', 'house']], 'two texts for one: in doubt nothing is kept');
+    sound(e);
+  });
   test('swap keeps the layers with the same name and type', () => {
     const e = main();
     ok(apply(e, [...card('d', 'Second', { fill: '#eeeeee', w: 150, x: 400 }), create({ type: 'text', id: 'd-x', name: 'Extra', parent: 'd', text: 'x' }), { op: 'component', id: 'd' }, { op: 'instance', component: 'c', id: 'a', x: 7, overrides: { 'c-t': { text: 'Mine' }, 'c-i': { opacity: 0.5 } } }]));

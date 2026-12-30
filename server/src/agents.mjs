@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { fail } from './engine.mjs';
-import { execShort, findCommand, guardRun, killTree, start } from './proc.mjs';
+import { NODE, execShort, findCommand, guardRun, killTree, start } from './proc.mjs';
 import { DESIGN_GUIDE } from './design-guide.mjs';
 import { shortName, summarize } from './summary.mjs';
 import { readerFor } from './live.mjs';
@@ -79,6 +79,7 @@ export class AgentManager {
    * @param {() => string} o.draftId
    * @param {(id: string, label: string) => any} o.newDraft
    * @param {(run: string, draft: string, ev: any) => void} o.emit
+   * @param {(draft: string) => string[]} [o.earlier] what was asked in it before the current request
    * @param {(draft: string, selection: string[], prompt: string, task?: string) => string} o.describe what a request should know of the document
    * @param {number} [o.idleMs]
    * @param {() => number} [o.imageCount] pictures that the person added
@@ -240,7 +241,7 @@ export class AgentManager {
     try {
       const { args, env } = a.command({
         model, resume: conv.session || undefined, system: DESIGN_GUIDE, keep: !!a.say,
-        mcp: { command: process.execPath, args: [MCP_SCRIPT], env: { BLOODFG_URL: this.o.url(), BLOODFG_TOKEN: token, BLOODFG_DRAFT: draft } },
+        mcp: { command: NODE.file, args: [MCP_SCRIPT], env: { ...NODE.env, BLOODFG_URL: this.o.url(), BLOODFG_TOKEN: token, BLOODFG_DRAFT: draft } },
         file: (name, content) => { const f = path.join(priv, name); fs.writeFileSync(f, content, { mode: 0o600 }); return f; },
       });
       const proc = w.child = child = start(cmd, args, { cwd: path.join(conv.dir, 'work'), env });
@@ -321,7 +322,10 @@ export class AgentManager {
       const count = this.o.imageCount?.() ?? 0;
       const images = count ? `\n\n[The person added ${count} image(s) that you can use: call list_images to see them if the design has a place for them.]` : '';
       const about = this.o.describe(draft, selection, prompt, task);
-      const message = prompt + (about && `\n\n${about}`) + images;
+      // An AI that did not see them: bloodfg was closed since, or it is another one.
+      const earlier = conv.session ? [] : (this.o.earlier?.(draft) ?? []).slice(-10);
+      const before = earlier.length ? `\n\n[What the person asked before in this same draft, already answered:\n${earlier.map(p => `- ${p.slice(0, 500)}`).join('\n')}]` : '';
+      const message = prompt + before + (about && `\n\n${about}`) + images;
       if (a.say) w.child.stdin?.write(`${a.say(message)}\n`); else w.child.stdin?.end(message);
     } catch (e) {
       stop(`Could not start ${a.name}: ${/** @type {Error} */ (e).message}`);

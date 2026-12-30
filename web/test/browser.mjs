@@ -315,6 +315,12 @@ const groups = {
     await p.key('Delete'); await p.button('Separar y borrar', '.ask-box'); await has(`!doc().tree.byId.has('h1') && doc().tree.byId.get('${free}').source === ''`, 'detached and deleted'); await p.js("document.querySelector('#canvas').focus()"); await p.key('z', 'ctrl'); await has("doc().tree.byId.has('h1')");
     // detach
     await pick(dropped); await p.press('.part-props [data-k=detach]'); await has(`doc().tree.byId.get('${dropped}').source === ''`, 'detached');
+    // a component of light texts without a background is seen in the panel, and a dark one too
+    await act([['pale', '#fafafa'], ['inky', '#111111']].flatMap(([id, fill]) => [{ op: 'create', node: { id, type: 'frame', name: id, x: 900, w: 80, h: 40, fill: '' } }, { op: 'create', node: { type: 'text', parent: id, text: 'Hola', fill } }, { op: 'component', id }]));
+    await p.press('#tab-parts');
+    const behind = name => p.js(`return [...document.querySelectorAll('.parts .thumb')].find(c => c.parentElement.textContent.includes('${name}'))?.style.background || ''`);
+    await p.until("document.querySelector('.parts').textContent.includes('inky')", 'both listed'); await p.shot('parts-thumbs');
+    assert.deepEqual([await behind('pale'), await behind('inky')], ['rgb(27, 29, 33)', 'rgb(255, 255, 255)']); await act([{ op: 'delete', id: 'pale' }, { op: 'delete', id: 'inky' }]); await p.press('#tab-layers');
     // the agent finds what is repeated
     await p.js("S.select(['row'])"); await act([{ op: 'detach', id: free }]); await act([{ op: 'detach', id: 'h1' }]);
     await p.press('#tab-parts'); await p.button('Armar componentes', '.parts'); await has("state.view !== 'main' && !state.talks.get(state.view)?.run && state.diffs[state.view]?.changed.length", 'the draft');
@@ -419,8 +425,9 @@ const groups = {
     await arrive(`state.drafts.length && (S.setView('${draft}'), document.querySelector('.log')?.textContent.includes('lento'))`, 'the conversation is back');
     await p.until(`state.view === '${draft}' && doc()`, 'the draft'); const steps = await p.js('return doc().nodes.length'); await p.until(`doc().nodes.length > ${steps}`, 'and it goes on'); await p.shot('talk-back');
     await p.button('Detener', '#agent'); await p.until('!state.talks.get(state.view)?.run', 'stopped');
-    // the trash: it says what is lost, gives back, and erases only after asking again
-    await p.js("location.href = '/'"); await start(); await option('Casa <b>Pepe</b>', 'Mover a la papelera'); await said('Se perderá el borrador', 'dialog'); await p.shot('trash-ask');
+    await p.send('Page.reload'); await arrive(`state.drafts.length && (S.setView('${draft}'), document.querySelector('.log')?.textContent.includes('lento'))`, 'an ended conversation is back too');
+    // the trash: it says what happens, gives back, and erases only after asking again
+    await p.js("location.href = '/'"); await start(); await option('Casa <b>Pepe</b>', 'Mover a la papelera'); await said('con sus borradores', 'dialog'); await p.shot('trash-ask');
     await p.button('Cancelar', 'dialog'); assert.equal((await names()).length, 2);
     await option('Casa <b>Pepe</b>', 'Duplicar'); await p.until("document.querySelectorAll('#grid .project').length === 3", 'duplicated');
     await option('Casa <b>Pepe</b> (copia)', 'Mover a la papelera'); await p.button('Mover', 'dialog'); await p.until("document.querySelectorAll('#grid .project').length === 2");

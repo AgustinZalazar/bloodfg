@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { crashAt, engines, open, tmp } from './helpers.mjs';
 import { encode } from './png.mjs';
@@ -152,14 +153,12 @@ test('the trash gives a project back whole, and only what is in it can be erased
   const before = work.use(id).ask({ cmd: 'doc' });
   assert.equal(work.manage({ cmd: 'erase', id }).error.code, 'bad_request');
   work.use(id).change({ cmd: 'draft_new', id: 'd1', label: 'x' });
-  const no = work.manage({ cmd: 'trash', id });
-  assert.equal(no.error.code, 'drafts_open'); assert.match(no.error.message, /1 open draft/); assert.ok(work.rooms.has(id));
-  assert.equal(work.manage({ cmd: 'trash', id, drafts: 1 }).ok, true);
+  assert.equal(work.manage({ cmd: 'trash', id }).ok, true);
   assert.equal(work.rooms.has(id), false); assert.throws(() => work.use(id), { code: 'project_trashed' });
   const later = start(t, dir);
   assert.ok(later.disk.get(id).trashed > 0, 'it is still there after a restart');
   assert.equal(later.manage({ cmd: 'restore', id }).project.trashed, 0);
-  assert.deepEqual(later.use(id).ask({ cmd: 'doc' }).nodes, before.nodes); assert.equal(text(home, 'document.json'), OLD);
+  assert.deepEqual(later.use(id).ask({ cmd: 'doc' }).nodes, before.nodes); assert.deepEqual(later.use(id).openDrafts().map(d => d.id), ['d1'], 'with its draft'); assert.equal(text(home, 'document.json'), OLD);
   later.manage({ cmd: 'trash', id });
   assert.equal(later.manage({ cmd: 'erase', id }).ok, true); assert.equal(fs.existsSync(home), false);
   assert.equal(later.manage({ cmd: 'restore', id }).error.code, 'unknown_project');
@@ -205,4 +204,20 @@ test('a thumbnail belongs to one state of the document', t => {
   disk.saveThumb(id, now, webp);
   const files = fs.readdirSync(path.join(dir, 'projects', id)).filter(f => f.startsWith('thumb')); assert.deepEqual(files, [`thumb-${now}.webp`]);
   const read = new Projects(dir); read.open(); assert.equal(read.get(id).thumb, now);
+});
+
+test('projects of another folder are copied once, and nothing changes there', t => {
+  const other = tmp(), mine = tmp(), single = tmp(), work = start(t, mine);
+  t.after(() => { for (const d of [other, mine, single]) fs.rmSync(d, { recursive: true, force: true }); });
+  const theirs = new Projects(path.join(other, 'data')); theirs.open();
+  const a = theirs.create('Uno'), b = theirs.create('Dos'), gone = theirs.create('Tirado');
+  theirs.set(gone.id, { trashed: 5 }); fs.mkdirSync(path.join(theirs.path(a.id), 'assets')); fs.writeFileSync(path.join(theirs.path(a.id), 'assets', 'x.png'), 'abc');
+  const before = fs.readFileSync(path.join(theirs.path(a.id), 'document.json'), 'utf8');
+  assert.deepEqual(work.disk.bring(other).map(e => e.name).sort(), ['Dos', 'Uno'], 'the folder that holds "data" also works');
+  assert.equal(fs.readFileSync(path.join(work.disk.path(a.id), 'assets', 'x.png'), 'utf8'), 'abc');
+  assert.ok(Math.abs(work.disk.get(a.id).modified - theirs.get(a.id).modified) < 2); assert.equal(work.use(b.id).name, 'Dos');
+  assert.deepEqual(work.disk.bring(path.join(other, 'data')), [], 'only once'); assert.deepEqual(work.disk.bring(mine), []); assert.deepEqual(work.disk.bring(os.tmpdir()), []);
+  assert.equal(fs.readFileSync(path.join(theirs.path(a.id), 'document.json'), 'utf8'), before);
+  fs.writeFileSync(path.join(single, 'document.json'), before);
+  assert.deepEqual(work.disk.bring(single).map(e => e.name), ['Mi documento']); assert.ok(fs.existsSync(path.join(single, 'document.json')));
 });

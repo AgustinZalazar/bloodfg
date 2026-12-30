@@ -80,13 +80,10 @@ export async function duplicateProject(id) {
   if (r) notify(`«${name}» duplicado.${drafts ? ' Los borradores abiertos no se copian.' : ''}`, { action: 'Abrir', run: () => { location.href = addressOf(r.project.id); } });
   return r?.project.id;
 }
-const lostDrafts = p => [
-  p.drafts > 0 && `${p.drafts === 1 ? 'Se perderá el borrador que tiene abierto: solo existe' : `Se perderán los ${p.drafts} borradores que tiene abiertos: solo existen`} mientras el proyecto está abierto.`,
-  p.working > 0 && 'La IA que está trabajando en él se detendrá.'];
 export async function trashProject(id) {
   const p = state.projects.get(id);
-  if (!await confirmed({ title: `¿Mover «${p.name}» a la papelera?`, text: [...lostDrafts(p), 'Podrás restaurarlo cuando quieras.'], action: 'Mover a la papelera', danger: true })) return false;
-  const r = await act({ cmd: 'trash', id, drafts: p.drafts });
+  if (!await confirmed({ title: `¿Mover «${p.name}» a la papelera?`, text: [p.working > 0 && 'La IA que está trabajando en él se detendrá.', 'Podrás restaurarlo cuando quieras, con sus borradores.'], action: 'Mover a la papelera', danger: true })) return false;
+  const r = await act({ cmd: 'trash', id });
   if (r) notify(`«${p.name}» está en la papelera.`, { action: 'Deshacer', run: () => act({ cmd: 'restore', id }) });
   return !!r;
 }

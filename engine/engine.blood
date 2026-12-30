@@ -237,7 +237,8 @@ priv fn Engine.draft_new(mut e: Engine, j: std.json.DocNode) fails { Fault } {
     if !valid_name(id, 48) || id == "main" { fail fault("bad_value", "`id` must be 1 to 48 characters from A-Z a-z 0-9 _ - and not \"main\"") }
     if e.space(id).is_some() { fail fault("duplicate_id", "the draft \"$id\" already exists") }
     let rev = e.spaces[0].rev
-    let tree = e.spaces[0].tree.clone()
+    // With `file` it starts from that document: a draft that comes back was made of an older main.
+    let tree = if j.get("file") is .Some(file) { load_tree(file)? } else { e.spaces[0].tree.clone() }
     put_str(mut e.out, "id", id)
     e.spaces.push(Space { id: id.clone(), label: label, base_rev: rev, rev: rev, tree: move tree, gen: Gen { prefix: "${id}_" } })
 }

@@ -74,7 +74,7 @@ An instance is made of ordinary nodes with ids of their own, so layout, drawing,
 - Components may hold instances of others, never of themselves (`cycle`). A copy of a component, or of a frame that holds it, is an instance of it.
 - Deleting a component with instances outside of what is deleted is `in_use`; `"detach": true` turns them into ordinary nodes first, which look the same.
 - Variants are mains side by side in a `set`, all with the same property names and each with a different combination. Properties and values are those that the variants have. The set and its variants share one name. A set holds nothing else, and its last variant takes it away.
-- Choosing another variant or component keeps the ids and the changed content (`fill`, `visible`, `text`, `icon`, `image`, `fit`) of each layer that has a counterpart: **same type and same name** in both components; repeated names are paired in drawing order. The rest of the changes are dropped. The outermost node keeps its name, visibility and changed size.
+- Choosing another variant or component keeps the ids and the changed content (`fill`, `visible`, `text`, `icon`, `image`, `fit`) of each layer that has a counterpart: **same type and same name** in both components; repeated names are paired in drawing order. Layers left without a pair are paired in that order too when both components have the same number of them of that type. The rest of the changes are dropped. The outermost node keeps its name, visibility and changed size.
 - `create` accepts the four fields, so that the nodes of `doc` can be created again elsewhere. Links that do not hold there (the component is missing, layers are missing) are left out and the nodes are ordinary; in `load` they are an error. What the node looks like always wins: a difference with the source becomes an override.
 - Documents saved before components existed open unchanged.
 
@@ -88,7 +88,7 @@ An instance is made of ordinary nodes with ids of their own, so layout, drawing,
 | `{"cmd":"doc","target"}` | `rev`, `nodes` (raw nodes, parents before children, siblings in z-order bottom to top), `tokens` |
 | `{"cmd":"resolve","target"}` | `rev`, `nodes`: visible nodes in paint order, see below |
 | `{"cmd":"undo"}` / `{"cmd":"redo"}` | `rev`, `done` (bool), `label`. Main only |
-| `{"cmd":"draft_new","id","label"}` | `id`. Copy of main |
+| `{"cmd":"draft_new","id","label","file"?}` | `id`. Copy of main, or of `file` (what `save` returned when the draft was first made) |
 | `{"cmd":"draft_list"}` | `drafts: [{id,label,baseRev,ops}]` (`ops` = count) |
 | `{"cmd":"draft_diff","id"}` | `added`, `removed`, `changed` (arrays of node ids, against current main). Inner layers of an instance whose only change is the link are left out |
 | `{"cmd":"draft_accept","id"}` | `rev`. Replays the draft's ops on main as one undo step; `conflict` changes nothing and keeps the draft |
@@ -134,6 +134,7 @@ A project has its own document, tokens, images, undo history, drafts and AI conv
 |---|---|
 | `document.json` | main: what `save` returns (atomic write, debounced, flushed on exit) |
 | `assets/` | its images |
+| `drafts/` | each open draft: `<key>.json` `{"version":1,"id","label","at","base"}`, with the document it started from, and `<key>.jsonl`, to which every `{"ops"}` and `{"talk"}` is added (`server/src/drafts.mjs`) |
 | `project.json` | `{"version":1,"name","created","trashed"?,"from"?}`, or `{"erasing":true}`. `trashed` = when it went to the trash. `from` = hash of the old single document it was made of |
 | `thumb-<key>.webp` | thumbnail; `key` changes with every save of the document |
 
@@ -141,7 +142,7 @@ A project has its own document, tokens, images, undo history, drafts and AI conv
 - A new project is written in `.new-<id>` and renamed when it is whole. Leftovers are removed at the next start.
 - Deleting is a mark, `trashed`. Only a project with that mark can be erased; an erase that is interrupted goes on at the next start.
 - A document that cannot be read is left alone: that project answers `project_damaged` and the others work.
-- `server/src/workspace.mjs` opens a project when it is needed and closes it after 30 minutes without pages, runs, unsaved changes or drafts. Undo history, drafts and conversations live in memory and end then, or when the server stops.
+- `server/src/workspace.mjs` opens a project when it is needed and closes it after 30 minutes without pages, runs, unsaved changes or agent sessions. Undo history lives in memory and ends then, or when the server stops. Drafts and what was said in them open again with the project: the same ops on the same base give the same draft. The files of an accepted draft are deleted once main is saved. A run that was going on ends as an error. A draft that cannot be opened stays on disk and is not shown.
 - First start with data of the version without projects (`server/src/migrate.mjs`): `data/document.json` and `data/assets` are copied to a project, and then renamed to `document.backup.json` and `assets.backup`. While `document.json` is there, the work is not finished and the next start goes on.
 
 Sending screens (top-level nodes) to another project is in one file, `server/src/transfer.mjs`. It copies every field without knowing them: `$token` and image ids are recognized in any string at any depth, except in the fields that hold free text or names (`FREE`), and `REFS` lists the fields with the id of another node. The components that the screens use and that stay outside are copied beside them, a variant with its whole set; the same component already there (same ids and content) is used instead. When moving, a component that other screens use stays if it is a screen by itself; if it is inside a screen that leaves, its instances in the origin are detached. A token whose name is taken by another color is renamed (`primary-2`), and so is a node id. The destination is saved to disk before anything leaves the origin; leaving is one undo step.
@@ -191,13 +192,13 @@ Requests about projects. The ones that return a project return `{"ok":true,"proj
 |---|---|
 | `{"cmd":"list"}` | `projects`, the last changed first, with the trashed ones |
 | `{"cmd":"create","name"}`, `{"cmd":"rename","id","name"}`, `{"cmd":"duplicate","id"}` | `project` |
-| `{"cmd":"trash","id","drafts"?}` | `project`. With open drafts, `drafts_open` unless `drafts` says how many are lost |
+| `{"cmd":"trash","id"}` | `project`. Stops its AIs; its drafts stay with it |
 | `{"cmd":"restore","id"}` | `project` |
 | `{"cmd":"erase","id"}` | nothing more. Only from the trash; deletes the files |
 | `{"cmd":"look","id"}` | `nodes`, `tokens`, `res` (resolved), `key`, `screens: [{"id","name","type","group"}]`; screens that share tokens or images have the same `group`. Does not open the project |
 | `{"cmd":"transfer","from","nodes":[ids],"to"?,"name"?,"move"?}` | `project` (the destination: `to`, or a new one called `name`), `nodes` (ids there), `renamed` (tokens), `layers`, `components` (that came along), `kept` (screens that stayed because they are components in use), `detached` (instances of the origin), `moved` (false if they stayed in the origin) |
 
-Codes of the server: `unknown_project`, `project_trashed`, `project_damaged`, `drafts_open`, `not_saved` (the destination could not be written; nothing was moved), `forbidden`, `unauthorized`, `not_found`, `internal`, `engine_crash`, and the ones of the engine.
+Codes of the server: `unknown_project`, `project_trashed`, `project_damaged`, `not_saved` (the destination could not be written; nothing was moved), `forbidden`, `unauthorized`, `not_found`, `internal`, `engine_crash`, and the ones of the engine.
 
 ## 5. AI through the user's subscription
 
@@ -212,3 +213,13 @@ Any other MCP client can connect too: `npm run mcp-config -- "<project name or i
 
 MCP tools: `get_document`, `get_selection`, `create_nodes`, `update_nodes`, `move_node`, `delete_nodes`, `duplicate_node`, `set_tokens`, `inspect_layout` (compact resolved tree plus warnings: overflow, overlaps, empty or cut text, text at an edge, padding eaten, low contrast), `export_html`, `view_design` (PNG of a frame or the page), `list_images` (the person's images, with thumbnails), `create_instances`, `make_components` (existing pieces become components and instances, through `convert`; compares the resolved layout before and after and reports what was refused), `edit_components` (swap, reset, detach, variants, properties).
 In what the AI reads, a layer of an instance whose source is in the same list only shows its overrides.
+
+## 6. Desktop app
+
+`desktop/main.mjs` (Electron) runs the same server inside its main process and shows the same pages. The pages have no Node, no preload and cannot leave the server's address; other links open in the system's browser.
+
+- Port 4327, or a free one if it is taken; `npm start` keeps 4317. Data in `<userData>/data`. The two never share a data folder: "Traer proyectos de otra carpeta" copies (`Projects.bring`).
+- The server's own scripts (MCP server, guard) run with the app as Node: `NODE` in `server/src/proc.mjs` sets `ELECTRON_RUN_AS_NODE`.
+- `view_design` draws in a hidden window (`desktop/link.mjs`) through the same `Link` as an installed Chrome.
+- `desktop/path.mjs` completes PATH with that of the person's shell, so that the AI programs are found.
+- `bloodfg --self-check=<file>` tries the packaged app with temporary data: editor, tools, picture and which AIs there are. The exit code is 0 when all of it works.
