@@ -33,9 +33,9 @@ export function initAgent(host) {
   $.where = el('span', { class: 'where' });
   $.go = el('button', { type: 'button', class: 'go', onclick: () => (current()?.run ? stop() : submit()) });
   host.append(
-    el('header', { class: 'agent-head' }, el('h2', {}, 'Agente'), $.who, $.model),
+    el('header', { class: 'agent-head' }, el('h2', {}, 'Agente'), $.where),
     $.setup, $.log, $.review,
-    el('div', { class: 'composer' }, $.context, $.prompt, el('div', { class: 'composer-foot' }, $.where, $.go)));
+    el('div', { class: 'composer' }, $.context, $.prompt, el('div', { class: 'composer-foot' }, $.who, $.model, $.go)));
 
   $.log.addEventListener('wheel', () => requestAnimationFrame(track), { passive: true });
   $.log.addEventListener('keyup', track); $.log.addEventListener('pointerup', track);
@@ -45,6 +45,7 @@ export function initAgent(host) {
   on('view drafts', () => { forget(); asking = null; thread(); review(); contextLine(); buttons(); });
   on('diff', review);
   on('selection doc', contextLine);
+  on('doc', () => { if (!current() && blank !== !doc()?.nodes.length) thread(); });
   on('agent-event', event);
   head(); thread(); review(); contextLine(); buttons();
 }
@@ -112,6 +113,7 @@ function buttons() {
   const t = current(), running = !!t?.run;
   $.go.replaceChildren(icon(running ? 'stop' : 'send'), running ? (t.stopping ? 'Deteniendo…' : 'Detener') : 'Pedir');
   $.go.classList.toggle('stop', running);
+  $.where.classList.toggle('live', running);
   $.go.disabled = state.status !== 'online' || (running ? !!t.stopping : busy || !chosen()?.installed || !$.prompt.value.trim() || !doc());
   $.where.textContent = running ? 'Trabajando en el borrador' : t ? 'Sigue en este borrador' : 'Irá a un borrador nuevo';
   $.prompt.placeholder = t ? 'Pide un ajuste sobre este borrador' : 'Describe qué quieres crear o cambiar';
@@ -127,6 +129,7 @@ async function submit(text = $.prompt.value.trim(), draft = state.view === 'main
     // Here `conflict` means "already working on that draft", not a clash with main.
     if (r.error.code === 'conflict') notify('Ya hay un agente trabajando en este borrador.', { bad: true });
     else fail(r.error);
+    if (r.error.code === 'signed_out') { $.setup.dataset.open = '1'; head(); }
     return buttons();
   }
   if ($.prompt.value.trim() === text) $.prompt.value = '';
@@ -200,23 +203,36 @@ function entry(it, i) {
 function intro() {
   $.log.classList.remove('working');
   $.log.append(
-    el('p', {}, 'Pide algo y el agente lo dibujará en un borrador, encima del original.'),
+    el('p', { class: 'lead' }, 'Pídelo y míralo dibujarse.'),
+    el('p', { class: 'note' }, 'El agente trabaja en un borrador. El original no cambia hasta que tú lo aceptes.'),
+    el('div', { class: 'scene', 'aria-hidden': 'true' }, el('i', { class: 'page' }), el('i', { class: 'yours-now' }), el('i', { class: 'its-draft' })),
     el('ul', { class: 'legend' },
-      el('li', {}, el('i', { class: 'key red' }), 'En rojo, lo que haces tú.'),
-      el('li', {}, el('i', { class: 'key blue' }), 'En azul, lo que propone el agente.')),
-    el('p', { class: 'note' }, 'El original no cambia hasta que aceptes el borrador.'));
-  if (!state.drafts.length) return;
+      el('li', {}, el('i', { class: 'key red' }), 'En rojo, lo que haces tú'),
+      el('li', {}, el('i', { class: 'key blue' }), 'En azul, lo que propone el agente')));
+  if (!state.drafts.length) return ideas();
   $.log.append(el('h3', {}, 'Borradores abiertos'), el('ul', { class: 'drafts' }, state.drafts.map(d =>
     el('li', {}, el('button', { type: 'button', onclick: () => setView(d.id) },
       el('span', {}, d.label || d.id), el('span', { class: 'dim' }, state.talks.get(d.id)?.run ? 'trabajando' : plural(d.ops, 'cambio', 'cambios')))))));
 }
 
+/** Starting points for an empty prompt. They only fill it in; sending is still up to the person. */
+let blank = null;
+function ideas() {
+  blank = !doc()?.nodes.length;
+  const list = !blank
+    ? ['Revisa los espacios y las alineaciones', 'Haz una versión para el móvil', 'Prueba otra paleta de colores']
+    : ['Una pantalla para iniciar sesión', 'Un panel con las ventas del mes', 'La portada de un estudio de arquitectura'];
+  $.log.append(el('h3', {}, 'Para empezar'), el('ul', { class: 'ideas' }, list.map(text => el('li', {}, el('button', {
+    type: 'button', onclick() { $.prompt.value = text; buttons(); $.prompt.focus(); },
+  }, text)))));
+}
+
 // ---------- review ----------
 function review() {
   const t = current(), diff = state.diffs[state.view];
-  $.review.hidden = !t || (!diff && !t.conflict);
-  if ($.review.hidden) return;
   const total = diff ? diff.added.length + diff.changed.length + diff.removed.length : 0;
+  $.review.hidden = !t || (!diff && !t.conflict) || (!!t.run && !total); // nothing to review yet
+  if ($.review.hidden) return;
   const focus = $.review.contains(document.activeElement) && document.activeElement.dataset.k;
   const off = state.status !== 'online' || !!t.run;
   const button = (k, text, cls, onclick, disabled) => el('button', { type: 'button', 'data-k': k, class: cls, disabled, onclick }, text);
@@ -246,12 +262,12 @@ function review() {
 
 function changes(diff) {
   const main = state.docs.main, d = doc();
-  const kinds = [['+', 'añadida', 'añadidas', diff.added, d], ['±', 'cambiada', 'cambiadas', diff.changed, d], ['−', 'quitada', 'quitadas', diff.removed, main]];
+  const kinds = [['+', 'añadida', 'añadidas', diff.added, d, 'add'], ['±', 'cambiada', 'cambiadas', diff.changed, d, 'chg'], ['−', 'quitada', 'quitadas', diff.removed, main, 'del']];
   return el('details', { class: 'changes', open: $.review.querySelector('.changes')?.open ?? false, 'data-k': 'changes' },
-    el('summary', {}, kinds.filter(k => k[3].length).map(([sign, one, many, ids]) => el('span', {}, el('b', {}, sign), ` ${plural(ids.length, one, many)}`))),
-    el('ul', {}, kinds.flatMap(([sign, , , ids, from]) => ids.slice(0, 100).map(id => el('li', {}, el('button', {
+    el('summary', {}, kinds.filter(k => k[3].length).map(([sign, one, many, ids, , cls]) => el('span', {}, el('b', { class: `sign ${cls}` }, sign), ` ${plural(ids.length, one, many)}`))),
+    el('ul', {}, kinds.flatMap(([sign, , , ids, from, cls]) => ids.slice(0, 100).map(id => el('li', {}, el('button', {
       type: 'button', onclick() { if (from === d) select([id]); reveal(from?.resById.get(id)); },
-    }, el('b', {}, sign), from?.tree.byId.get(id)?.name || id))))));
+    }, el('b', { class: `sign ${cls}` }, sign), from?.tree.byId.get(id)?.name || id))))));
 }
 
 const ask = () => { asking = state.view; review(); $.review.querySelector('[data-k=keep]')?.focus(); };

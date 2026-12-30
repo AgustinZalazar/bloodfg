@@ -4,9 +4,9 @@ import { layerRows, reparentOps, subtree, kidsOf, chain } from './tree.js';
 import { el, icon, iconFor, TYPE } from './dom.js';
 import { hoverLayer, reveal, enterNode } from './canvas.js';
 
-const ROW = 26;
+const ROW = 28;
 const collapsed = new Set(), seen = new Set();
-let tree, inner, line, rows = [], at = null, renaming = null, drag = null;
+let tree, inner, line, count, rows = [], at = null, renaming = null, drag = null;
 
 export function initLayers(host) {
   inner = el('div', { class: 'layer-rows', role: 'presentation' });
@@ -15,6 +15,8 @@ export function initLayers(host) {
     class: 'layers', role: 'tree', tabindex: 0, 'aria-label': 'Capas', 'aria-multiselectable': 'true',
     onscroll: draw, onkeydown: key, onpointerleave: () => hoverLayer(null),
   }, inner, line);
+  count = el('span', { class: 'dim' });
+  host.querySelector('h2').after(count);
   host.append(tree);
   on('doc view', rebuild);
   on('selection', followSelection);
@@ -27,6 +29,7 @@ function rebuild() {
   // Nested frames start closed in large documents.
   if (d) for (const n of d.nodes) if (!seen.has(n.id)) { seen.add(n.id); if (d.nodes.length > 300 && n.parent) collapsed.add(n.id); }
   rows = d ? layerRows(d.tree, collapsed) : [];
+  count.textContent = d?.nodes.length || '';
   inner.style.height = `${rows.length * ROW}px`;
   draw();
 }
@@ -72,7 +75,7 @@ function row(d, r, i, mark) {
   el('button', { class: 'twist', type: 'button', tabindex: -1, 'aria-hidden': 'true', onclick: () => toggle(r.id) }, r.kids ? icon(r.open ? 'open' : 'closed') : ''),
   icon(iconFor(n)),
   el('span', { class: 'layer-name' }, name),
-  mark && el('span', { class: 'mark' }, mark),
+  mark && el('span', { class: `sign ${mark === '+' ? 'add' : 'chg'}` }, mark),
   el('button', { class: 'see', type: 'button', tabindex: -1, title: n.visible ? 'Ocultar' : 'Mostrar', 'aria-label': `${n.visible ? 'Ocultar' : 'Mostrar'} ${name}`, onclick: () => setVisible([r.id], !n.visible) }, icon(n.visible ? 'eye' : 'hidden')));
   node.style.top = `${i * ROW}px`;
   node.style.setProperty('--depth', Math.min(r.depth, 14));
@@ -186,7 +189,7 @@ function mark(d) {
   if (!d) return;
   if (d.into) { document.getElementById(`layer-${d.into}`)?.classList.add('into'); return; }
   line.style.top = `${d.row * ROW - 1}px`;
-  line.style.left = `${8 + d.depth * 14}px`;
+  line.style.left = `${14 + d.depth * 14}px`;
 }
 function drop({ parent, before }) {
   const d = doc();

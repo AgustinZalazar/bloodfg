@@ -73,10 +73,10 @@ function nodePanel(list) {
 
   const panel = [
     el('header', { class: 'who' },
-      icon(types.size === 1 ? list[0].type : 'panels'),
+      icon(types.size === 1 ? list[0].type : 'several'),
       one ? textField({ k: 'name', label: 'Nombre', make: v => v.trim() && { name: v.trim() }, bare: true }) : countTitle(),
       visibleButton()),
-    section(null,
+    section('Posición y tamaño',
       some(placed)
         ? pair(plain('x', 'X', { f: placed }), plain('y', 'Y', { f: placed }))
         : el('p', { class: 'note' }, 'El marco que la contiene decide su posición. Arrástrala o usa las flechas para cambiar el orden.'),
@@ -93,8 +93,8 @@ function nodePanel(list) {
         options: [{ v: 'none', label: 'Libre' }, { v: 'row', label: 'Fila', icon: 'row' }, { v: 'col', label: 'Pila', title: 'Columna', icon: 'col' }],
       }),
       some(isAuto) && [
-        choice({ k: 'justify', label: 'Reparto', title: 'Reparto en el eje principal', f: isAuto, options: [{ v: 'start', label: 'Inicio' }, { v: 'center', label: 'Centro' }, { v: 'end', label: 'Final' }, { v: 'between', label: 'Abrir', title: 'Repartir el espacio entre los hijos' }] }),
-        choice({ k: 'align', label: 'Cruce', title: 'Alineación en el eje transversal', f: isAuto, options: [{ v: 'start', label: 'Inicio' }, { v: 'center', label: 'Centro' }, { v: 'end', label: 'Final' }] }),
+        choice({ k: 'justify', label: 'Reparto', title: 'Reparto en el eje principal', f: isAuto, glyph: 'justify', options: [{ v: 'start', label: 'Inicio' }, { v: 'center', label: 'Centro' }, { v: 'end', label: 'Final' }, { v: 'between', label: 'Abrir', title: 'Repartir el espacio entre los hijos' }] }),
+        choice({ k: 'align', label: 'Cruce', title: 'Alineación en el eje transversal', f: isAuto, glyph: 'align', options: [{ v: 'start', label: 'Inicio' }, { v: 'center', label: 'Centro' }, { v: 'end', label: 'Final' }] }),
         pair(plain('gap', 'Espacio', { what: 'Espacio entre hijos', min: 0, f: isAuto }), el('span')),
         pair(
           plain('padX', 'Margen X', { what: 'Margen interior horizontal', min: 0, f: isAuto }),
@@ -106,7 +106,7 @@ function nodePanel(list) {
         plain('fontSize', 'Cuerpo', { min: 1, f: isText }),
         plain('lineHeight', 'Interlínea', { min: 0.1, step: 0.1, f: isText })),
       weight(isText),
-      choice({ k: 'textAlign', label: 'Alinear', f: isText, options: [{ v: 'left', label: 'Izq.', title: 'Izquierda' }, { v: 'center', label: 'Centro' }, { v: 'right', label: 'Der.', title: 'Derecha' }] })),
+      choice({ k: 'textAlign', label: 'Alinear', f: isText, glyph: 'text', options: [{ v: 'left', label: 'Izq.', title: 'Izquierda' }, { v: 'center', label: 'Centro' }, { v: 'right', label: 'Der.', title: 'Derecha' }] })),
     section('Color',
       color({ k: 'fill', label: types.size === 1 && types.has('text') ? 'Tinta' : 'Relleno' }),
       some(notText) && [
@@ -221,12 +221,14 @@ function textField({ k, label, make, multi, bare }) {
   return bare ? input : el('div', { class: 'field tall' }, el('label', { htmlFor: id }, label), input);
 }
 
-function choice({ k, label, title, options, f, run, bare }) {
+/** `glyph`: icons instead of words; the word stays as name and tooltip. */
+function choice({ k, label, title, options, f, run, bare, glyph }) {
   const pick = v => (run ? run(v) : set({ [k]: v }, title || label, f));
   const buttons = options.map(o => el('button', {
-    type: 'button', role: 'radio', title: o.title, 'aria-label': o.title || o.label, 'data-k': `${k}-${o.v}`, onclick: () => pick(o.v),
-  }, o.icon && icon(o.icon), o.label));
+    type: 'button', role: 'radio', title: o.title || (glyph && o.label), 'aria-label': o.title || o.label, 'data-k': `${k}-${o.v}`, onclick: () => pick(o.v),
+  }, glyph ? icon(`${glyph}-${o.v}`) : [o.icon && icon(o.icon), o.label]));
   updates.push(() => {
+    if (glyph) group.dataset.axis = shared(n => n.layout, f) === 'col' ? 'col' : 'row';
     const v = shared(n => n[k], f), known = options.some(o => o.v === v);
     buttons.forEach((b, i) => {
       b.setAttribute('aria-checked', String(v === options[i].v));

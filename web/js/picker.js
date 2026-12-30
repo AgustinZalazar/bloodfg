@@ -26,10 +26,11 @@ export function picker(anchor, { title, value, hex: start, tokens = {}, none, on
     slider('Brillo', 100, () => Math.round(c.v * 100), v => { c.v = v / 100; }),
     slider('Opacidad', 100, () => Math.round(c.a * 100), v => { c.a = v / 100; }),
   ];
-  sliders[0].r.className = 'hue';
+  ['hue', 'sat', 'val', 'alpha'].forEach((c, i) => { sliders[i].r.className = c; });
   const hex = el('input', { 'aria-label': 'Color hexadecimal', maxLength: 9, spellcheck: false, autocomplete: 'off' });
   const paint = () => {
     pad.style.setProperty('--hue', `hsl(${c.h} 100% 50%)`);
+    pad.parentNode?.style.setProperty('--now', hsvaToHex({ ...c, a: 1 }));
     knob.style.left = `${c.s * 100}%`; knob.style.top = `${(1 - c.v) * 100}%`;
     sliders.forEach(s => s.sync());
     if (document.activeElement !== hex) hex.value = hsvaToHex(c);
