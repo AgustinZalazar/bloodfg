@@ -6,6 +6,7 @@ import { initLayers, rename } from './layers.js';
 import { initProps } from './props.js';
 import { initAgent, focusPrompt as writePrompt } from './agent.js';
 import { openExport } from './export.js';
+import { openPlay } from './play.js';
 import { imagesFrom, initImages } from './images.js';
 import { initComponents, makeComponent, removeLayers } from './components.js';
 import { duplicateOps } from './parts.js';
@@ -45,6 +46,8 @@ zoom.addEventListener('click', () => menu(zoom, [
   '-', { label: 'Acercar', hint: 'Ctrl++', run: () => C.zoomBy(1.25) }, { label: 'Alejar', hint: 'Ctrl+-', run: () => C.zoomBy(0.8) },
 ], { align: 'end' }));
 q('#export').addEventListener('click', openExport);
+q('#play').prepend(icon('play'));
+q('#play').addEventListener('click', openPlay);
 for (const id of ['theme', 'panels', 'left', 'right']) q(`#${id}`).append(icon(id));
 q('#help').append(icon('help'));
 q('#help').addEventListener('click', help);
@@ -151,7 +154,7 @@ toasts(q('#toast'));
 
 // Combinations separated by "," are drawn as keys; a word in lower case is a gesture.
 const KEYS = [
-  ['Herramientas', [['V', 'Seleccionar'], ['F', 'Marco'], ['R', 'Rectángulo'], ['O', 'Elipse'], ['T', 'Texto'], ['A', 'Escribir al agente'], ['B', 'Alternar original y borrador']]],
+  ['Herramientas', [['V', 'Seleccionar'], ['F', 'Marco'], ['R', 'Rectángulo'], ['O', 'Elipse'], ['T', 'Texto'], ['A', 'Escribir al agente'], ['B', 'Alternar original y borrador'], ['P', 'Reproducir']]],
   ['Seleccionar', [['Ctrl+clic', 'Seleccionar en profundidad'], ['Doble clic, Intro', 'Entrar en un marco o editar un texto'], ['Esc', 'Cancelar, salir del marco, deseleccionar'], ['Ctrl+A', 'Seleccionar todo en el marco']]],
   ['Mover y dibujar', [['Flechas', 'Mover 1 (con Mayús, 10); en una fila o pila, reordenar'], ['Mayús al arrastrar', 'Mantener eje o proporción'], ['Alt al arrastrar', 'Sin guías; al redimensionar, desde el centro'], ['Ctrl al arrastrar', 'En una fila o pila, meter en el marco bajo el puntero']]],
   ['Editar', [['Ctrl+Z', 'Deshacer'], ['Ctrl+Mayús+Z', 'Rehacer'], ['Ctrl+D', 'Duplicar'], ['Ctrl+Alt+K', 'Crear un componente'], ['Ctrl+C, Ctrl+X, Ctrl+V', 'Copiar, cortar, pegar'], ['Supr', 'Borrar'], ['F2', 'Renombrar'], ['Ctrl+Mayús+H', 'Mostrar u ocultar']]],
@@ -212,7 +215,7 @@ addEventListener('keydown', e => {
   else {
     run = {
       v: () => pickTool('select'), f: () => pickTool('frame'), r: () => pickTool('rect'), o: () => pickTool('ellipse'), t: () => pickTool('text'),
-      a: focusPrompt, b: compare, delete: remove, backspace: remove, escape, '?': help,
+      a: focusPrompt, b: compare, p: openPlay, delete: remove, backspace: remove, escape, '?': help,
       f2: () => state.selection.size === 1 && rename([...state.selection][0]),
       enter: !onControl && (() => state.selection.size === 1 && C.enterNode([...state.selection][0])),
     }[k];

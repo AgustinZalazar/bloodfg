@@ -7,9 +7,10 @@
 import { Assets } from './assets.mjs';
 import { Refusal } from './refusal.mjs';
 import { EngineHost } from './engine.mjs';
+import { aimAgain } from '../../web/js/motion.js';
 
 /** What a person wrote, or names of other things. "$primary" there is only text. */
-const FREE = new Set(['id', 'type', 'name', 'text', 'icon', 'font', 'variant']);
+const FREE = new Set(['id', 'type', 'name', 'text', 'icon', 'font', 'variant', 'motion']);
 /**
  * Fields with the id of another node, which follow it when it gets another id. `source` may point
  * outside its own screen: see `componentsOf`.
@@ -180,6 +181,7 @@ function build(from, roots, along, to, { dx, dy }, seen) {
     originals.push({ copy: { ...copy }, top });
     copy.id = ids.get(n.id);
     for (const k of REFS) if (ids.has(copy[k])) copy[k] = ids.get(copy[k]);
+    if (copy.motion) copy.motion = aimAgain(copy.motion, id => ids.get(id) ?? id);
     if (roots.includes(n.id)) { copy.x = round(n.x + dx); copy.y = round(n.y + dy); }
     return copy;
   });

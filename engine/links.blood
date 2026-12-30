@@ -10,8 +10,9 @@ const PLACE: u64 = 6
 const WIDE: u64 = 40
 const HIGH: u64 = 80
 const VISIBLE: u64 = 4096
-/// What an instance keeps of a node when it changes to another component: fill, visible, text, icon, image, fit.
-const CONTENT: u64 = 1645219968
+/// What an instance keeps of a node when it changes to another component: fill, visible, text, icon, image, fit, motion.
+const CONTENT: u64 = 3792703616
+const MOTION: u64 = 2147483648
 /// Nodes of a piece that `convert` compares.
 const MAX_PIECE: u64 = 400
 
@@ -443,7 +444,7 @@ pub fn swap(mut t: Tree, mut job: Job, r: u32, main: u32) -> str fails { Fault }
         if !taken[i] { job.exec(mut t, .Remove { id: old[i].clone() }) }
     }
     head.source = target
-    head.own = head.own & (NAME | VISIBLE | WIDE | HIGH)
+    head.own = head.own & (NAME | VISIBLE | WIDE | HIGH | MOTION)
     put_node(mut t, mut job, move head)
     sync(mut t, mut job, r)?
     settle_size(mut t, mut job, r, main)

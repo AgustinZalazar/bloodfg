@@ -1,4 +1,5 @@
 // Text report of a computed layout, short enough for a model to read, plus likely mistakes.
+import { AIMED, readMotion } from '../../web/js/motion.js';
 
 /** @typedef {any} Node */
 /** @typedef {[number, number, number]} Rgb */
@@ -44,6 +45,7 @@ export function inspect(raw, resolved, rootId = '') {
     if (n.component) bits.push(n.component === 'set' ? 'variants' : `component${n.variant ? ` ${q(n.variant)}` : ''}`);
     if (n.source && !byId.get(n.parent)?.source) bits.push(`instance of ${n.source}`);
     if (n.type === 'text') bits.push(`font=${n.fontSize}/${n.fontWeight} lines=${b.lines?.length ?? 0} text=${q(n.text)}`);
+    if (n.motion) bits.push(`motion=${q(n.motion)}`);
     lines.push(bits.join(' '));
 
     if (n.name === n.type) unnamed.push(n.id);
@@ -121,6 +123,7 @@ export function inspect(raw, resolved, rootId = '') {
   if (!rootId) overlaps(roots.filter(n => box.has(n.id)), 'on the page');
   for (const n of roots) visit(n, 0);
   readable(texts, resolved, box, reported, warnings);
+  warnings.push(...motionProblems(roots, byId, kids));
   if (unnamed.length) warnings.push(`Default names: ${unnamed.slice(0, 20).join(', ')}${unnamed.length > 20 ? ` and ${unnamed.length - 20} more` : ''}. Set a descriptive "name".`);
 
   const cut = lines.length > MAX_LINES;
@@ -269,3 +272,34 @@ const hex = c => '#' + c.map(v => Math.round(v).toString(16).padStart(2, '0')).j
 const light = c => { const [R, G, B] = c.map(v => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; }); return 0.2126 * R + 0.7152 * G + 0.0722 * B; };
 /** WCAG contrast. @param {Rgb} a @param {Rgb} b */
 const contrast = (a, b) => { const [x, y] = [light(a), light(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+
+/**
+ * Rules of `motion` that would do nothing when the design is played.
+ * @param {Node[]} roots @param {Map<string, Node>} byId @param {Map<string, Node[]>} kids
+ */
+function motionProblems(roots, byId, kids) {
+  /** @type {string[]} */ const out = [];
+  const visit = (/** @type {Node} */ n) => {
+    // A layer that only repeats the rule of its component is reported there.
+    const repeated = n.source && byId.get(n.source)?.motion === n.motion;
+    if (n.motion && !repeated) for (const rule of readMotion(n.motion)) {
+      if (AIMED.includes(rule.what)) {
+        const to = byId.get(rule.to), top = to?.type === 'frame';
+        if (!to) out.push(`Motion: ${label(n)} has "${rule.what} ${rule.to}", and there is no node "${rule.to}".`);
+        else if ((rule.what === 'go' || rule.what === 'open') && !top) out.push(`Motion: ${label(n)} has "${rule.what} ${rule.to}", which is not a frame.`);
+        else if ((rule.what === 'next' || rule.what === 'prev') && (kids.get(to.id)?.length ?? 0) < 2) out.push(`Motion: ${label(n)} moves ${label(to)}, which does not hold several cards. Name the row that holds them.`);
+      }
+      if (rule.what === 'state') {
+        let main = n;
+        for (let i = 0; main && main.component !== 'main' && i < 20; i++) main = byId.get(main.source);
+        const set = main && byId.get(main.parent), asked = rule.variant.split(', ');
+        if (set?.component !== 'set') out.push(`Motion: ${label(n)} has "state [${rule.variant}]" but no variants. Make it a component with variants, or use lift, grow, shrink or dim.`);
+        else if (!(kids.get(set.id) ?? []).some(v => asked.every(a => v.variant.split(', ').includes(a)))) out.push(`Motion: ${label(n)} has "state [${rule.variant}]", and ${label(set)} has only: ${(kids.get(set.id) ?? []).map(v => v.variant).join(' | ')}.`);
+      }
+      if (rule.what === 'count' && !/\d/.test(n.text ?? '')) out.push(`Motion: ${label(n)} counts, but its text has no number.`);
+    }
+    (kids.get(n.id) ?? []).forEach(visit);
+  };
+  roots.forEach(visit);
+  return out;
+}

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 
 export function componentTests({ test, engine, ok, bad, apply, create, doc, boxes, state, random }) {
-  const FIELDS = ['name', 'x', 'y', 'w', 'h', 'sizeW', 'sizeH', 'fill', 'stroke', 'strokeW', 'radius', 'opacity', 'visible', 'clip', 'layout', 'gap', 'padX', 'padY', 'align', 'justify', 'text', 'fontSize', 'fontWeight', 'lineHeight', 'textAlign', 'icon', 'gradient', 'shadow', 'font', 'image', 'fit'];
+  const FIELDS = ['name', 'x', 'y', 'w', 'h', 'sizeW', 'sizeH', 'fill', 'stroke', 'strokeW', 'radius', 'opacity', 'visible', 'clip', 'layout', 'gap', 'padX', 'padY', 'align', 'justify', 'text', 'fontSize', 'fontWeight', 'lineHeight', 'textAlign', 'icon', 'gradient', 'shadow', 'font', 'image', 'fit', 'motion'];
   const node = (e, id, target) => doc(e, target).nodes.find((n) => n.id === id);
   const by = (e, root, source, target) => { const { nodes } = doc(e, target), inside = new Set([root]); for (const n of nodes) if (inside.has(n.parent)) inside.add(n.id); return nodes.find((n) => inside.has(n.id) && n.source === source); };
   const update = (id, set) => ({ op: 'update', id, set });

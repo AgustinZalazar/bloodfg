@@ -8,7 +8,7 @@ const MAX_CHARS = 12_000, MAX_NAMED = 8, MAX_FRAMES = 30;
 /** @type {Record<string, any>} */
 const DEFAULTS = {
   x: 0, y: 0, sizeW: 'fixed', sizeH: 'fixed', stroke: '', strokeW: 1, radius: 0, opacity: 1, visible: true, layout: 'none',
-  gap: 0, padX: 0, padY: 0, align: 'start', justify: 'start', text: '', fontSize: 16, fontWeight: 400, lineHeight: 1.4, textAlign: 'left', icon: '', gradient: '', shadow: '', font: '', image: '', fit: 'cover', component: '', variant: '', source: '', overrides: '',
+  gap: 0, padX: 0, padY: 0, align: 'start', justify: 'start', text: '', fontSize: 16, fontWeight: 400, lineHeight: 1.4, textAlign: 'left', icon: '', gradient: '', shadow: '', motion: '', font: '', image: '', fit: 'cover', component: '', variant: '', source: '', overrides: '',
 };
 /** Drops the fields that are at their default. @param {any} n */
 export function compact(n) {

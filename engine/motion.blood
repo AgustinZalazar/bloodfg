@@ -1,0 +1,130 @@
+// What a node does when it is played: a short text with up to 8 rules separated by commas, checked
+// and tidied on input. The engine only keeps it; web/js/motion.js and server/src/play.mjs play it.
+//   "click go prices left 400ms, hover state [State=hover] 150ms out, view up 600ms +80ms"
+// A rule is: when, what, what it needs (the id of a node, or a [variant]), how, and then in any order
+// how long, how it eases and, with a plus, how long it waits.
+namespace bloodfg
+
+const MAX_RULES: u64 = 8
+const MAX_WAIT: f64 = 120000.0
+
+priv fn bad_motion(why: str) -> Fault {
+    fault("bad_value", "`motion`: $why. Write rules separated by commas, like \"click go pricing left 400ms, hover state [State=hover] 150ms, view up 600ms +80ms\", or \"\" for none")
+}
+
+priv fn in_list(options: str, word: str) -> bool { (options.split(" ").index_of(word.clone()) ?? std.u64.MAX) != std.u64.MAX }
+
+/// The words of a text; what is inside brackets is one word, with its brackets, and a comma outside them another.
+priv fn pieces(s: str) -> Vec<str> fails { Fault } {
+    let out: Vec<str> = []
+    let b: [u8] = s
+    let from: u64 = 0
+    let inside = false
+    for i in 0..b.len() {
+        let c = b[i]
+        if inside {
+            if c == '[' { fail bad_motion("a \"[\" is inside another") }
+            if c == ']' {
+                inside = false
+                out.push(s[from..i + 1].clone())
+                from = i + 1
+            }
+        } else if c == '[' || c == ' ' || c == ',' || c == '\n' || c == '\t' {
+            if i > from { out.push(s[from..i].clone()) }
+            from = if c == '[' { i } else { i + 1 }
+            if c == '[' { inside = true }
+            if c == ',' { out.push(",") }
+        }
+    }
+    if inside { fail bad_motion("a \"[\" is not closed") }
+    if b.len() > from { out.push(s[from..].clone()) }
+    out
+}
+
+/// What can happen at each moment.
+priv fn deeds(when: str) -> str {
+    match when {
+        "click" => "go open close back show state next prev"
+        "hover" | "press" => "state lift grow shrink dim"
+        "load" | "view" => "fade up down left right zoom count"
+        "loop" => "left right float pulse spin"
+        _ => ""
+    }
+}
+
+const WAYS: str = "none fade left right up down zoom"
+const EASES: str = "linear ease in out in-out spring"
+
+/// Milliseconds written as `400ms`.
+priv fn millis(s: str) -> Option<f64> {
+    if !s.ends_with("ms") { return .None }
+    let x = decimal(s[0..s.len() - 2]) ?? -1.0
+    if x >= 0.0 && x <= MAX_WAIT { .Some(x) } else { .None }
+}
+
+/// One rule in its tidy form.
+priv fn tidy_rule(w: [str]) -> str fails { Fault } {
+    let when = w[0].clone()
+    let can = deeds(when)
+    if can == "" { fail bad_motion("\"${cut(when)}\" is not a moment; use one of: click, hover, press, load, view, loop") }
+    if w.len() < 2 || !in_list(can, w[1]) { fail bad_motion("after \"$when\" goes one of: ${can.replace(" ", ", ")}") }
+    let what = w[1].clone()
+    let out: str = "$when $what"
+    let i: u64 = 2
+    if in_list("go open show next prev", what) {
+        if w.len() < 3 || !valid_name(w[2], 64) { fail bad_motion("\"$what\" needs the id of a node, like \"$when $what pricing\"") }
+        out.push(" ${w[2]}")
+        i = 3
+    }
+    if what == "state" {
+        if w.len() < 3 || !w[2].starts_with("[") { fail bad_motion("\"state\" needs the variant to change to, like \"$when state [State=hover]\"") }
+        let text: str = w[2][1..w[2].len() - 1].clone()
+        out.push(" [${join_variant(read_variant(text)?)}]")
+        i = 3
+    }
+    let way: str = ""
+    let one = false
+    let long: Option<f64> = .None
+    let ease: str = ""
+    let wait: Option<f64> = .None
+    while i < w.len() {
+        let p = w[i].clone()
+        i += 1
+        if in_list("go open show", what) && way == "" && in_list(WAYS, p) { way = move p }
+        else if what == "state" && when == "click" && !one && p == "one" { one = true }
+        else if ease == "" && in_list(EASES, p) { ease = move p }
+        else if p.starts_with("+") && wait.is_none() && millis(p[1..]).is_some() { wait = millis(p[1..]) }
+        else if long.is_none() && millis(p).is_some() { long = millis(p) }
+        else { fail bad_motion("\"${cut(p)}\" does not fit in \"$when $what\"; after it go a time (\"400ms\"), an easing (linear, ease, in, out, in-out, spring) and a wait (\"+80ms\")") }
+    }
+    if way != "" { out.push(" $way") }
+    if one { out.push(" one") }
+    if long is .Some(x) { out.push(" ${num(x)}ms") }
+    if ease != "" { out.push(" $ease") }
+    if wait is .Some(x) { out.push(" +${num(x)}ms") }
+    out
+}
+
+/// The text that is stored.
+pub fn tidy_motion(s: str) -> str fails { Fault } {
+    if s.len() > 2000 { fail bad_motion("it is too long") }
+    if s.trim() == "" { return "" }
+    let out: str = ""
+    let rule: Vec<str> = []
+    let count: u64 = 0
+    let all = pieces(s)?
+    all.push(",")
+    for p in all {
+        if p != "," {
+            rule.push(p.clone())
+            continue
+        }
+        if rule.len() == 0 { fail bad_motion("there is a comma without a rule") }
+        count += 1
+        if count > MAX_RULES { fail bad_motion("it has more than $MAX_RULES rules") }
+        if out != "" { out.push(", ") }
+        out.push(tidy_rule(rule)?)
+        rule.clear()
+    }
+    out
+}

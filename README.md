@@ -34,6 +34,10 @@ Cada proyecto tiene su documento, sus colores, sus imágenes, sus borradores y s
 
 Los borradores y lo hablado con la IA en cada uno se guardan y siguen ahí al volver a abrir. El historial de deshacer no: se pierde al cerrar bloodfg.
 
+## Movimiento
+
+En las propiedades de una capa, «Movimiento» dice qué hace: ir a otra pantalla, abrir un menú, cambiar de variante al pasar el mouse, aparecer al bajar, contar, moverse sin parar. También puedes pedírselo a la IA. «Reproducir» (P) muestra el diseño funcionando, y al exportar una pantalla con movimiento el HTML se mueve igual.
+
 ## IAs
 
 - **Claude Code:** usa tu sesión iniciada, sin API key.
@@ -48,6 +52,7 @@ La IA trabaja en un borrador; el original no cambia hasta que lo aceptas.
     npm test                    # servidor y lógica del editor
     npm run app                 # la app de escritorio sin empaquetar
     node web/test/browser.mjs   # editor en Chrome sin ventana
+    node web/test/play.mjs      # diseños en marcha, igual
     sh engine/build.sh          # compila y prueba el motor (Git Bash)
 
 El motor ya viene compilado. Para recompilarlo hacen falta Blood 0.0.26 y LLVM en `%LOCALAPPDATA%\bloodfg-tools`.

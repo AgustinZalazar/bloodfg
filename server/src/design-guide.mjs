@@ -67,6 +67,13 @@ DEPTH
 - gradient is for one or two large surfaces per screen (a hero, a cover, a chart area, a main card), between neighbouring hues or two shades of one color. No rainbow, no gradient on every button.
 - Shadow, stroke and contrast between surfaces all say "this is separate": one of them is usually enough.
 
+MOTION
+The person can play the design: what "motion" says happens for real, there and in the exported page. Its description has the rules.
+- Asked for a site, an app or a flow with several screens, connect them: every button, link and card that leads to a screen that exists gets "click go <id>", in the component when all its instances lead to the same place. Do not add a motion that nobody asked for to a single static screen.
+- What you show in two states (button and its hover, tab, accordion row) is a component with variants and "state" rules, not two drawings. In each variant put the rule that leaves it: closed "click state [State=open] one", open "click state [State=closed] one".
+- Restraint: one entrance per section, with "view up", siblings 60 to 100ms apart (+80ms, +160ms); 150ms for hover, 250 to 500ms for screens and panels; at most one loop on view. The heading of a screen does not need to wait.
+- An instance with a motion of its own keeps the "state" rules of its component, and loses the others.
+
 EXAMPLE (nodes of one create_nodes call: a group with a field and a button. It shows how to build, not how it should look: sizes, corners, colors and content come from your direction)
 {"id":"loan","type":"frame","name":"Loan panel","parent":"","x":0,"y":0,"w":400,"sizeH":"hug","layout":"col","gap":24,"padX":24,"padY":24,"fill":"$surface","stroke":"$border"}
 {"id":"title","type":"text","name":"Title","parent":"loan","text":"Extend a loan","fontSize":24,"fontWeight":700,"lineHeight":1.2,"sizeW":"fill","fill":"$text"}

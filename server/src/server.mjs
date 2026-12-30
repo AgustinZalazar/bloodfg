@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { fail, loadWasmEngine } from './engine.mjs';
+import { EngineHost, fail, loadWasmEngine } from './engine.mjs';
 import { contentType, resolveStatic } from './static.mjs';
 import { loadAdapters } from './adapters.mjs';
 import { closeGuard } from './proc.mjs';
@@ -14,11 +14,14 @@ import { DesignRenderer, RenderError } from './render.mjs';
 import { isProjectId } from './projects.mjs';
 import { newDraftId } from './project.mjs';
 import { Refusal } from './refusal.mjs';
+import { buildPlay, playPolicy, RUNTIME } from './play.mjs';
+import { embed } from '../../web/js/fonts.js';
 import { Workspace } from './workspace.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MAX_BROWSER = 64 * 1024 * 1024;
 const MAX_AGENT = 8 * 1024 * 1024;
+const RUNTIME_HASH = crypto.createHash('sha256').update(RUNTIME).digest('base64');
 /** What a draft-bound token may do, and the field that names the draft in each command. @type {Record<string, 'target' | 'id'>} */
 const AGENT_COMMANDS = { apply: 'target', doc: 'target', resolve: 'target', export_html: 'target', draft_diff: 'id' };
 
@@ -86,6 +89,12 @@ export async function startServer(o = {}) {
       const own = url.match(/^\/p\/([^/]+)(?:\/(.*))?$/);
       if (own) {
         const [, id, rest = ''] = own, known = isProjectId(id) && work.disk.entries.has(id);
+        if (rest === 'play') {
+          if (!known || !goodCookie(req)) return json(404, fail('not_found', 'Not found.'));
+          const html = await play(work.use(id), ask);
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'same-origin', 'referrer-policy': 'no-referrer', 'content-security-policy': playPolicy(RUNTIME_HASH) });
+          return res.end(req.method === 'HEAD' ? undefined : html);
+        }
         if (rest) {
           const image = !known || !goodCookie(req) ? null
             : rest === 'thumb' ? { type: 'image/webp', body: work.disk.readThumb(id) } : rest.startsWith('assets/') ? readImage(work.disk.path(id), rest.slice(7)) : null;
@@ -118,6 +127,17 @@ export async function startServer(o = {}) {
       json(status ?? 500, fail(status ? 'bad_request' : 'internal', status ? /** @type {Error} */ (e).message : 'Internal server error.'));
     }
   });
+
+  /** The page that plays a design, with its fonts and pictures inside: `screen`, and `view` for a draft. @param {import('./project.mjs').Project} p @param {URLSearchParams} ask */
+  async function play(p, ask) {
+    const doc = p.engine.call({ cmd: 'doc', target: ask.get('view') || 'main' });
+    if (!doc.ok) throw new Refusal(doc.error.code, doc.error.message);
+    return embed(buildPlay(new EngineHost(createEngine), doc, ask.get('screen') ?? '').html, async (/** @type {string} */ file) => {
+      if (file.startsWith('/assets/')) { const f = p.assets.read(file.slice(8)); return f && { type: f.type, base64: f.body.toString('base64') }; }
+      const real = resolveStatic(webDir, file);
+      return real && { type: contentType(real), base64: fs.readFileSync(real).toString('base64') };
+    });
+  }
 
   /** @param {http.IncomingMessage} req @param {string} url @param {URLSearchParams} ask @param {(status: number, body: any) => void} json */
   async function post(req, url, ask, json) {

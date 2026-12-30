@@ -450,6 +450,13 @@ textarea.text-edit, textarea.text-edit:focus, textarea.text-edit:hover {
 .go.stop:hover:not(:disabled) { background: var(--machine-line); }
 .go:disabled { background: var(--press); color: var(--ink-off); }
 
+/* ---------- movement ---------- */
+.moves, .move { display: grid; gap: 6px; }
+.moves:empty { display: none; }
+.move { padding-bottom: 8px; }
+.move + .move { border-top: 1px solid var(--line); padding-top: 8px; }
+.move-head { display: flex; align-items: center; justify-content: space-between; font-size: var(--t-small); }
+
 /* ---------- dialogs ---------- */
 dialog { margin: auto; padding: 0; border: 0; background: var(--float); color: var(--ink); border-radius: var(--r-well); box-shadow: var(--lift); animation: rise var(--calm) var(--ease); }
 dialog::backdrop { background: rgba(10, 11, 13, .5); animation: appear var(--calm); }
@@ -457,6 +464,11 @@ dialog header, dialog footer { display: flex; align-items: center; gap: 10px; pa
 dialog h2 { font-size: var(--t-title); letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 dialog footer { justify-content: flex-end; }
 dialog footer [role=status] { margin-right: auto; }
+.play { width: 98vw; max-width: none; height: 96vh; max-height: none; overflow: hidden; }
+.play[open] { display: flex; flex-direction: column; }
+.play header { flex: none; padding: 8px 10px; }
+.play header .gap { flex: 1; }
+.play iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
 .export { width: min(1240px, 92vw); height: min(860px, 90vh); overflow: hidden; }
 .export[open] { display: flex; flex-direction: column; }
 .export header .segments { flex: none; margin-left: auto; }

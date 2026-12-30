@@ -56,6 +56,7 @@ Node (every field is always present in output; all but `type` are optional on in
 | `font` | string | `""` = Arial. Only for texts, not inherited: `Inter`, `DM Sans`, `Space Grotesk`, `Bricolage Grotesque`, `Fraunces`, `Playfair Display`, `Lora` or `JetBrains Mono` (`web/fonts`, regular and bold) |
 | `image` | string | `""`. Only for frame, rect and ellipse: the id of a picture of the project (32 hex characters, see Images in section 4), painted over `fill` and under `gradient`. The engine does not check that it exists |
 | `fit` | `"cover" \| "contain"` | `cover`: how `image` fills the box, centered, as in CSS `background-size` |
+| `motion` | string | `""`. What the node does when the design is played, see Motion |
 | `component` | `"" \| "main" \| "set"` | `""`. Only for frames. `main`: a component. `set`: the group that holds the variants of one, see Components |
 | `variant` | string | `""`. Only on a `main` inside a `set`: its combination, `"Estado=activo, Tamaño=grande"` |
 | `source` | string | `""`. In an instance: the id of the node of the component that this one follows |
@@ -64,6 +65,19 @@ Node (every field is always present in output; all but `type` are optional on in
 Tokens: map of name to color, for example `primary` -> `#4f46e5`; used as `"$primary"`. An unknown token is `bad_value`.
 Text is measured with Arial/Helvetica advance widths (bold table from weight 600), so the web must draw `Arial, Helvetica, sans-serif`. A bundled font is measured with its own widths and its own ascent and descent; characters it lacks are measured and drawn in Arial. Neither kerning nor ligatures are used.
 Limits: 5000 nodes, 64 levels, 6000 ops per call, 10000 characters per text.
+
+### Motion
+
+Up to 8 rules separated by commas: `<when> <what> [<node> | [<variant>]] [<how>] [one] [<n>ms] [<easing>] [+<n>ms]`, for example `"click go prices left 400ms, hover state [Estado=activo] 150ms out, view up 600ms +80ms"`. The engine checks the grammar (`engine/motion.blood`) and stores it tidied; it does not check that the node or the variant exist. `web/js/motion.js` reads it for the editor and the server.
+
+| When | What |
+|---|---|
+| `click` | `go <node>` (its screen, and the place of the node in it), `open <frame>` (on top), `close`, `back`, `show <node>` (hides the siblings that other rules show), `state [variant]` (again to go back; `one`: only one of its siblings at a time), `next <row>`, `prev <row>` (carousel) |
+| `hover`, `press` | `state [variant]`, `lift`, `grow`, `shrink`, `dim` |
+| `load`, `view` | `fade`, `up`, `down`, `left`, `right`, `zoom`, `count` (a text counts up to its first number) |
+| `loop` | `left`, `right` (endless band of its children), `float`, `pulse`, `spin` |
+
+`how` (for `go`, `open`, `show`): `none`, `fade`, `left`, `right`, `up`, `down`, `zoom`. Easings: `linear`, `ease`, `in`, `out`, `in-out`, `spring`. An instance follows the field like any other; with one of its own it still has the `state` rules of its component for the moments it says nothing about. A rule that names a layer of a component means, in an instance, the layer that follows it.
 
 ### Components
 
@@ -74,7 +88,7 @@ An instance is made of ordinary nodes with ids of their own, so layout, drawing,
 - Components may hold instances of others, never of themselves (`cycle`). A copy of a component, or of a frame that holds it, is an instance of it.
 - Deleting a component with instances outside of what is deleted is `in_use`; `"detach": true` turns them into ordinary nodes first, which look the same.
 - Variants are mains side by side in a `set`, all with the same property names and each with a different combination. Properties and values are those that the variants have. The set and its variants share one name. A set holds nothing else, and its last variant takes it away.
-- Choosing another variant or component keeps the ids and the changed content (`fill`, `visible`, `text`, `icon`, `image`, `fit`) of each layer that has a counterpart: **same type and same name** in both components; repeated names are paired in drawing order. Layers left without a pair are paired in that order too when both components have the same number of them of that type. The rest of the changes are dropped. The outermost node keeps its name, visibility and changed size.
+- Choosing another variant or component keeps the ids and the changed content (`fill`, `visible`, `text`, `icon`, `image`, `fit`, `motion`) of each layer that has a counterpart: **same type and same name** in both components; repeated names are paired in drawing order. Layers left without a pair are paired in that order too when both components have the same number of them of that type. The rest of the changes are dropped. The outermost node keeps its name, visibility, motion and changed size.
 - `create` accepts the four fields, so that the nodes of `doc` can be created again elsewhere. Links that do not hold there (the component is missing, layers are missing) are left out and the nodes are ordinary; in `load` they are an error. What the node looks like always wins: a difference with the source becomes an override.
 - Documents saved before components existed open unchanged.
 
@@ -95,7 +109,7 @@ An instance is made of ordinary nodes with ids of their own, so layout, drawing,
 | `{"cmd":"draft_discard","id"}` | nothing more |
 | `{"cmd":"save"}` | `file`: `{"version":1,"nodes":[...],"tokens":{...}}` (main only) |
 | `{"cmd":"load","file":{...}}` | `rev`. Replaces main, clears drafts and history. Validates everything |
-| `{"cmd":"export_html","target","id"}` | `html`: that frame as standalone semantic HTML + CSS (flex for auto-layout), all text escaped |
+| `{"cmd":"export_html","target","id"}` | `html`: that frame as standalone semantic HTML + CSS (flex for auto-layout), all text escaped, without motion; `ids`: the node of each class of the page, `n0` first |
 
 Ops:
 - `{"op":"create","node":{...},"index":n?}`. `index` is the position among siblings, default on top. A later op in the same call may use this node's `id`
@@ -161,6 +175,7 @@ HTTP. The page names the project in the address, `?p=<project>`; a session token
 - `POST /api/render` `{"id"?}`, Bearer only: pictures of the session's draft, `{"ok":true,"images":[{"x","y","w","h","scale","png"}]}` (`png` in base64, page coordinates, at most 3 pictures of 1400x1500 and 3.5 MB together). Errors: `unknown_node`, `no_picture` (no Chrome or Edge, nothing to see, or it failed). An installed Chrome or Edge without a window, with a temporary profile, runs the editor's `web/js/render.js`; content enters as data painted on a canvas and the page has no network. `BLOODFG_BROWSER` chooses another browser.
 - Images. `POST /api/images?p=` from the editor page (cookie and Origin; the body is the file, `x-name` its name URI-encoded): `{"ok":true,"id","name","ext","w","h","bytes"}`, or `bad_value` (not PNG, JPEG or WebP by its bytes) or `limit` (10 MB, 10000 px per side, 40 megapixels; 500 images or 500 MB in all). Files are kept in `assets/<id>.<ext>` of the project, the id being a hash of the content; nothing deletes them. The page writes every picture again as WebP of at most 2400 px before sending it, which also drops the metadata of photos. The same URL with a Bearer token returns what the AI may use: `{"ok":true,"images":[{"id","name","w","h"}],"picture"}` (the newest 24, `picture` = PNG sheet in base64, or `""`). An agent's `apply` with an unknown `image` is `bad_value`.
 - `GET /p/<project>/assets/<id>`: the image, only with the cookie of the page.
+- `GET /p/<project>/play?screen=<frame>&view=<main or draft>`, only with the cookie: the design as a page that moves, with every screen that can be reached from that one, its fonts and its images inside (`server/src/play.mjs`). Each state is the same screen exported again, in an engine of its own, with those instances swapped to the variant; what differs becomes CSS. `web/js/play-runtime.js` does the rest. Its policy is `sandbox allow-scripts` with that script as the only one, by hash, and no network: it cannot reach the editor nor its cookie. The export of a frame with motion is this page.
 - `export_html` names the fonts and writes each image as `var(--img-<id>,none)`. The editor adds the bundled fonts and the images to the page as `data:` URLs (`web/js/fonts.js`, `embed`); an AI gets the page without them.
 
 WebSocket `/ws?p=<project>`, JSON messages. A connection has one project for as long as it lasts; without `p` it is a start screen, which can only ask for `projects` and `agents`.

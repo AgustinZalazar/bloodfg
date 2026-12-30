@@ -74,6 +74,13 @@ const fields = {
   shadow: z.string().max(300).describe('Frames, rects and ellipses: "x y blur spread color" in px, for example "0 8 24 0 $shadow" ($shadow being a token with alpha); several separated by commas. Default "" (none)'),
   image: z.string().max(64).describe('Frames, rects and ellipses: the id of an image from list_images, painted over the fill and under the gradient. Never invent one. Default "" (none)'),
   fit: z.enum(['cover', 'contain']).describe('How the image fills the box: "cover" (default) crops it, "contain" shows all of it'),
+  motion: z.string().max(2000).describe(`What it does when the person plays the design (invisible in view_design). Rules separated by commas: "<when> <what> [how] [400ms] [easing] [+80ms wait]"
+click: go <screen id> | open <frame id> (on top, as a menu or dialog), both with none, fade, left, right, up, down or zoom; close; back; show <frame id> (hides its siblings, for the panels of tabs: only the first one visible); next <id> | prev <id> (carousel: the row that holds the cards, inside a narrower frame with clip)
+click, hover, press: state [Property=value] (an instance changes to that variant and everything that differs is animated; put it on the component. "click state [State=open] one" = only one of its siblings at a time, for tabs and accordions)
+hover, press: lift, grow, shrink, dim (no variant needed)
+load (the screen opens), view (scrolled into view): fade, up, down, left, right, zoom, count (a text counts up to its number)
+loop: left | right (endless band: on the row that holds the logos), float, pulse, spin
+Easings: linear, ease, in, out, in-out, spring. Example: "click go pricing left 400ms, hover lift". Default "" (none)`),
   textAlign: z.enum(['left', 'center', 'right']).describe('Only matters when the text is wider than its content or has several lines. Default "left"'),
 };
 // Strict objects: an invented field such as "color" is an error the AI can read, not ignored.

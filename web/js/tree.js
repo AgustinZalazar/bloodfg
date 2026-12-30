@@ -1,6 +1,7 @@
 // Document tree and the ops that reorder it. Pure: no DOM, no network.
 import { round2 } from './geometry.js';
 import { pasteLinks } from './parts.js';
+import { aimAgain } from './motion.js';
 
 /** `nodes` come parents first, siblings bottom to top. */
 export function buildTree(nodes) {
@@ -180,6 +181,7 @@ export function pasteOps(data, parent, origin, auto, dx, dy, tokens = {}, t = { 
       if (typeof node[k] === 'string' && node[k][0] === '$' && !(node[k].slice(1) in tokens)) node[k] = k === 'fill' ? '#d9d9d9' : '';
     }
     for (const k of ['gradient', 'shadow']) if (typeof node[k] === 'string' && [...node[k].matchAll(/\$([\w-]+)/g)].some(m => !(m[1] in tokens))) node[k] = '';
+    if (typeof node.motion === 'string') node.motion = aimAgain(node.motion, id => ids.get(id) ?? id);
     ops.push({ op: 'create', node });
   }
   return { ops, roots };

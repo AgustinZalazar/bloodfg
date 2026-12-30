@@ -7,6 +7,7 @@ import { el, icon, menu, TYPE, plural } from './dom.js';
 import { picker, swatch } from './picker.js';
 import { componentSection } from './components.js';
 import { fontField, visualSections } from './props-visual.js';
+import { motionSection } from './props-motion.js';
 import { sendButton } from './projects.js';
 
 const MIXED = Symbol('mixed');
@@ -118,6 +119,7 @@ function nodePanel(list) {
         color({ k: 'stroke', label: 'Borde', f: notText }),
         pair(plain('strokeW', 'Grosor', { what: 'Grosor del borde', min: 0, f: notText }), el('span'))]),
     ...visualSections({ some, section, pair, plain, choice, color, number, shared, set, tryOut, locked, updates, MIXED, real }),
+    motionSection({ section, pair, shared, set, locked, updates, MIXED, first: () => selected()[0] }),
   ];
   return panel.filter(Boolean);
 }

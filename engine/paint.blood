@@ -27,7 +27,7 @@ priv fn words(s: str) -> Vec<str> {
 }
 
 /// A plain decimal number. Everything else (`1e5`, `nan`, `+1`) is refused.
-priv fn decimal(s: str) -> Option<f64> {
+pub fn decimal(s: str) -> Option<f64> {
     let b: [u8] = s
     if b.len() == 0 || b.len() > 16 { return .None }
     let digits: u64 = 0
