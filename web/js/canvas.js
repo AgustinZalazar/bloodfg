@@ -1,6 +1,7 @@
 // Pointer and wheel on the canvas: selection, move, resize, create, and text in place.
 import { state, on, doc, readOnly, select, setTool, setViewport, commit, apply, rootsSelected, sayReadOnly, emit } from './store.js';
-import { Renderer, RULER } from './render.js';
+import { RULER } from './render.js';
+import { Overlay } from './overlay.js';
 import * as G from './geometry.js';
 import * as T from './tree.js';
 import { hitTest, hitHandle, inMarquee } from './hit.js';
@@ -10,13 +11,14 @@ import { TYPE } from './dom.js';
 let R, canvas, drag = null, space = false, holder;
 const local = e => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
 const world = p => G.toWorld(state.viewport, p);
-const area = () => ({ x: RULER, y: RULER, w: R.w - RULER, h: R.h - RULER });
+const RAIL = 40, FOOT = 40; // room for the tools and for the bar under a draft
+const area = () => ({ x: RULER + RAIL, y: RULER, w: R.w - RULER - RAIL, h: R.h - RULER - (readOnly() ? FOOT : 0) });
 const slack = () => 2 / state.viewport.z;
 
 export function initCanvas(host) {
   holder = host;
   canvas = host.querySelector('canvas');
-  R = new Renderer(canvas);
+  R = new Overlay(canvas);
   R.resize();
   new ResizeObserver(() => { R.resize(); placeEditor(); }).observe(canvas);
   on('doc selection view tool paint diff marks', () => R.paint());
@@ -56,7 +58,7 @@ export function fit(ids) {
   if (!R.w) R.resize();
   const box = G.union(ids ? ids.map(id => d.resById.get(id)).filter(Boolean) : d.res);
   if (box) setViewport(G.fitView(box, area(), 48, ids ? 2 : 1));
-  else setViewport({ x: RULER + 40, y: RULER + 40, z: 1 });
+  else setViewport({ x: RULER + RAIL + 40, y: RULER + 40, z: 1 });
 }
 export function reveal(rect) {
   if (!rect) return;
