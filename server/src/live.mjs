@@ -62,8 +62,8 @@ export function readerFor(tool) {
 }
 
 /**
- * @typedef {{ call: string, op: any, done: boolean }} Pending
- * @typedef {{ rev: number, step: number, pending: Pending[], ids: Set<string>, engine: EngineHost | null, dead: Set<string>, early: string[] }} Live
+ * @typedef {{ by: string, call: string, op: any, done: boolean }} Pending `by`: the agent of the draft that writes it
+ * @typedef {{ rev: number, step: number, pending: Pending[], ids: Set<string>, engine: EngineHost | null, dead: Set<string>, early: { by: string, kind: string }[] }} Live
  *   dead: calls that already landed; early: kinds of the changes that landed before their call was seen
  */
 export class LivePreview {
@@ -80,41 +80,41 @@ export class LivePreview {
     this.drafts = new Map();
   }
 
-  /** A run starts on the draft. @param {string} draft */
+  /** A run starts on the draft, perhaps beside those of other agents. @param {string} draft */
   begin(draft) {
-    this.drafts.set(draft, { rev: 0, step: 0, pending: [], ids: new Set(), engine: null, dead: new Set(), early: [] });
+    if (!this.drafts.has(draft)) this.drafts.set(draft, { rev: 0, step: 0, pending: [], ids: new Set(), engine: null, dead: new Set(), early: [] });
   }
 
-  /** @param {string} draft @param {string} call which tool call they belong to @param {any[]} ops the ones just finished */
-  add(draft, call, ops) {
+  /** @param {string} draft @param {string} call which tool call they belong to @param {any[]} ops the ones just finished @param {string} [by] */
+  add(draft, call, ops, by = '') {
     const l = this.drafts.get(draft);
     if (!l || !ops.length || l.dead.has(call) || l.pending.length + ops.length > MAX_ITEMS) return;
-    const early = l.early.indexOf(ops[0].op);
+    const early = l.early.findIndex(e => e.by === by && e.kind === ops[0].op);
     if (early >= 0 && !l.pending.some(p => p.call === call)) { l.early.splice(early, 1); l.dead.add(call); return; }
-    for (const op of ops) l.pending.push({ call, op, done: false });
+    for (const op of ops) l.pending.push({ by, call, op, done: false });
     this.touch(draft, l);
   }
 
-  /** A real change reached the draft: the oldest call of that kind is no longer pending. @param {string} draft @param {any[]} ops */
-  landed(draft, ops) {
+  /** A real change reached the draft: the oldest call of that kind is no longer pending. @param {string} draft @param {any[]} ops @param {string} [by] */
+  landed(draft, ops, by = '') {
     const l = this.drafts.get(draft), kind = ops?.[0]?.op;
     if (!l || !kind) return;
-    const first = l.pending.find(p => p.op.op === kind);
+    const first = l.pending.find(p => p.by === by && p.op.op === kind);
     if (first) {
       l.dead.add(first.call);
       l.pending = l.pending.filter(p => p.call !== first.call);
-    } else l.early.push(kind); // the CLI's output, on another channel, can come a moment later
+    } else l.early.push({ by, kind }); // the CLI's output, on another channel, can come a moment later
     this.restart(l);
     if (l.pending.length) this.touch(draft, l);
   }
 
-  /** Nothing is being written any more, so what never arrived disappears. @param {string} draft */
-  clear(draft) {
+  /** That agent is writing nothing any more, so what never arrived disappears. @param {string} draft @param {string} [by] */
+  clear(draft, by = '') {
     const l = this.drafts.get(draft);
     if (!l) return;
-    l.early = [];
-    if (!l.pending.length) return;
-    l.pending = [];
+    l.early = l.early.filter(e => e.by !== by);
+    if (!l.pending.some(p => p.by === by)) return;
+    l.pending = l.pending.filter(p => p.by !== by);
     this.restart(l);
     this.touch(draft, l);
   }

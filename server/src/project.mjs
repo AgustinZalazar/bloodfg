@@ -3,14 +3,13 @@
 import crypto from 'node:crypto';
 import { EngineHost, fail } from './engine.mjs';
 import { Store } from './store.mjs';
-import { DraftFiles } from './drafts.mjs';
+import { DraftFiles, MAX_TALK } from './drafts.mjs';
 import { Assets } from './assets.mjs';
 import { LivePreview } from './live.mjs';
 import { AgentManager } from './agents.mjs';
-import { describe } from './context.mjs';
+import { describe, describeTeam } from './context.mjs';
+import { guidesText, readGuides } from './guides.mjs';
 import { Refusal } from './refusal.mjs';
-
-const MAX_TALK = 400; // entries of one conversation
 
 /**
  * @typedef {object} Shared what the server gives to every project
@@ -27,10 +26,11 @@ export class Project {
   /** Throws, and touches nothing, if the document cannot be opened. @param {import('./projects.mjs').Projects} projects @param {string} id @param {Shared} shared */
   constructor(projects, id, shared) {
     this.id = id;
+    this.projects = projects;
     this.entry = projects.get(id);
     this.shared = shared;
     this.lastUsed = Date.now();
-    /** Agent token -> the only draft it may touch. @type {Map<string, string>} */
+    /** Agent token -> the only draft it may touch, and which of its agents it is ("" = the main one). @type {Map<string, { draft: string, agent: string }>} */
     this.sessions = new Map();
     /** What was said in each draft, for an editor that comes back. @type {Map<string, any[]>} */
     this.talks = new Map();
@@ -42,7 +42,7 @@ export class Project {
       this.drafts.open(this.engine);
       ready = true;
       const left = new Set(this.openDrafts().map(d => d.id));
-      for (const [token, d] of this.sessions) if (!left.has(d)) this.sessions.delete(token);
+      for (const [token, s] of this.sessions) if (!left.has(s.draft)) this.sessions.delete(token);
       for (const d of this.talks.keys()) if (!left.has(d)) this.talks.delete(d);
       this.live.forgetAll();
       this.agents.stopAll('The engine failed and was restarted. The draft is as it was before the last change.');
@@ -59,24 +59,38 @@ export class Project {
     this.live = new LivePreview(this.engine, shared.createEngine, (target, rev) => this.send({ t: 'changed', target, rev }));
     this.agents = new AgentManager({
       pool: shared.pool, timeoutMs: shared.timeoutMs, url: shared.url, idleMs: shared.idleMs, live: this.live,
-      openSession: draft => this.newSession(draft),
+      openSession: (draft, agent) => this.newSession(draft, agent),
       closeSession: token => { this.sessions.delete(token); },
       hasDraft: draft => this.openDrafts().some(d => d.id === draft),
       draftId: newDraftId,
       newDraft: (draft, label) => { const { res, notify } = this.run({ cmd: 'draft_new', id: draft, label }); notify(); return res; },
-      emit: (run, draft, ev) => {
-        this.note(draft, { run, ev });
-        this.send({ t: 'agent', run, draft, ev });
-        if (['start', 'done', 'error'].includes(ev.k)) shared.changed(id);
+      team: draft => this.drafts.agents(draft),
+      addAgent: (draft, agent) => { this.drafts.addAgent(draft, agent); this.send({ t: 'team', draft, agents: this.drafts.agents(draft) }); },
+      emit: (run, draft, agent, ev) => {
+        const what = { run, ...(agent && { agent }), ev };
+        this.note(draft, what);
+        this.send({ t: 'agent', draft, ...what });
+        if (['wait', 'start', 'done', 'error'].includes(ev.k)) shared.changed(id);
       },
       imageCount: () => this.assets.list().length,
-      earlier: draft => (this.talks.get(draft) ?? []).flatMap(t => t.prompt ?? []).slice(0, -1),
-      describe: (draft, selection, prompt, task) => { const d = this.engine.call({ cmd: 'doc', target: draft }); return d.ok ? describe(d, selection, prompt, task) : ''; },
+      earlier: (draft, agent) => (this.talks.get(draft) ?? []).filter(t => (t.agent ?? '') === agent).flatMap(t => t.prompt ?? (t.ev?.k === 'task' ? t.ev.text : [])).slice(0, -1),
+      guides: () => { try { return this.guides(); } catch (e) { console.error(`Project ${id}: ${/** @type {Error} */ (e).message}`); return ''; } },
+      screen: (draft, node) => this.ask({ cmd: 'doc', target: draft }).nodes.some((/** @type {any} */ n) => n.id === node && n.type === 'frame' && !n.parent),
+      describe: (draft, agent, selection, prompt, task) => {
+        const d = this.engine.call({ cmd: 'doc', target: draft });
+        if (!d.ok) return '';
+        const team = this.drafts.agents(draft), me = team.find(a => a.id === agent), working = [...this.agents.runs.values()].filter(r => r.draft === draft).map(r => r.agent);
+        return [describeTeam(team, agent, working), describe(d, selection, prompt, task, me?.screen)].filter(Boolean).join('\n\n');
+      },
     });
     ready = true;
   }
 
   get name() { return this.entry.name; }
+  /** What the AI is told of the rules and skills. Throws if they cannot be read. */
+  guides() { return guidesText(...this.guideLists()); }
+  /** @returns {[import('./guides.mjs').Guide[], import('./guides.mjs').Guide[]]} the general ones and those of this project */
+  guideLists() { return [readGuides(this.projects.root), readGuides(this.projects.path(this.id))]; }
   /** @returns {any[]} */
   openDrafts() { return this.engine.call({ cmd: 'draft_list' }).drafts ?? []; }
   get working() { return this.agents.runs.size + this.agents.starting.size; }
@@ -106,14 +120,14 @@ export class Project {
 
   /** @param {string} draft @param {string} why */
   closeDraft(draft, why) {
-    for (const [token, d] of this.sessions) if (d === draft) this.sessions.delete(token);
+    for (const [token, s] of this.sessions) if (s.draft === draft) this.sessions.delete(token);
     this.agents.forget(draft, why);
     this.live.forget(draft);
     this.talks.delete(draft);
   }
 
-  /** Runs a command and returns its response plus the notices to send after it. @param {any} req */
-  run(req) {
+  /** Runs a command and returns its response plus the notices to send after it. @param {any} req @param {string} [agent] of the draft, that asks for it */
+  run(req, agent = '') {
     if (!req || typeof req !== 'object' || Array.isArray(req) || typeof req.cmd !== 'string') {
       return { res: fail('bad_request', 'Send a JSON object with a "cmd" string.'), notify() {} };
     }
@@ -128,7 +142,7 @@ export class Project {
         case 'apply': {
           const target = req.target ?? 'main';
           if (target === 'main') return main();
-          this.live.landed(target, req.ops);
+          this.live.landed(target, req.ops, agent);
           this.send({ t: 'changed', target, rev: res.rev });
           return this.send({ t: 'drafts', drafts: this.openDrafts() }); // its op count changed
         }
@@ -156,7 +170,7 @@ export class Project {
     return res && { res, notify() {} };
   }
 
-  /** @param {string} draft @param {any} what `{ run, ev }` or `{ run, prompt }` */
+  /** @param {string} draft @param {any} what `{ run, ev }` or `{ run, prompt }`, with the `agent` if it is not the main one */
   note(draft, what) {
     if (what.ev?.k === 'progress') return;
     const list = this.talks.get(draft) ?? [];
@@ -164,13 +178,14 @@ export class Project {
     const talk = { ...what, at: Date.now() };
     list.push(talk);
     this.drafts.add(draft, { talk });
-    if (list.length > MAX_TALK) list.splice(0, list.length - MAX_TALK);
+    const max = MAX_TALK * (1 + this.drafts.agents(draft).length);
+    if (list.length > max) list.splice(0, list.length - max);
   }
 
-  /** @param {string} draft */
-  newSession(draft) {
+  /** @param {string} draft @param {string} [agent] */
+  newSession(draft, agent = '') {
     const token = crypto.randomBytes(32).toString('base64url');
-    this.sessions.set(token, draft);
+    this.sessions.set(token, { draft, agent });
     return token;
   }
 

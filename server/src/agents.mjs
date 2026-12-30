@@ -3,6 +3,9 @@
 //
 // Each open project has its own manager: what it started, also ahead of a request, is only in its
 // lists and can only get its drafts. What the computer has once is shared: see AgentPool.
+//
+// A draft has a main agent, "", and it can hand parts of a request to others that work beside it in
+// the same draft (share). Each one is a conversation of its own, that the person can go on with.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,20 +14,27 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { fail } from './engine.mjs';
 import { NODE, execShort, findCommand, guardRun, killTree, start } from './proc.mjs';
-import { DESIGN_GUIDE } from './design-guide.mjs';
+import { DESIGN_GUIDE, SHARE_GUIDE } from './design-guide.mjs';
 import { shortName, summarize } from './summary.mjs';
 import { readerFor } from './live.mjs';
 
 const MCP_SCRIPT = fileURLToPath(new URL('./mcp-stdio.mjs', import.meta.url));
 const MAX_PROMPT = 50_000;
-const MAX_RUNS = 4;
+const MAX_RUNS = 4;    // at work at the same time; the others wait for their turn
+const MAX_QUEUE = 24;  // with the ones at work
+const MAX_TASKS = 8, MAX_TEAM = 12, MAX_TASK = 8000;
 const PROGRESS_MS = 250;
 const MAX_IDLE = 3;
 const LOGIN_MS = 10 * 60_000; // a sign-in is not checked again for this long; the run itself also tells
 
 /**
  * @typedef {import('./adapters.mjs').Adapter} Adapter
- * @typedef {{ provider: string, session: string, dir: string, selection: string[], worker?: Worker }} Conversation
+ * @typedef {{ provider: string, session: string, dir: string, selection: string[], worker?: Worker, told?: string, asked?: Input & { a: Adapter, cmd: Cmd } }} Conversation
+ *   told: the rules and skills it knows; asked: its last request
+ * @typedef {{ file: string, args: string[] }} Cmd
+ * @typedef {{ prompt: string, model: string, selection: string[], task?: string, alone?: boolean, whole?: string }} Input
+ *   alone: must not be shared; whole: the request of the person of which `prompt` is a part
+ * @typedef {{ id: string, draft: string, agent: string, a: Adapter, cmd: Cmd, input: Input }} Job
  * @typedef {object} Worker a started CLI
  * @property {string} model
  * @property {import('node:child_process').ChildProcess} child
@@ -33,7 +43,7 @@ const LOGIN_MS = 10 * 60_000; // a sign-in is not checked again for this long; t
  * @property {number} idleSince 0 while it works
  * @property {NodeJS.Timeout} [timer]
  * @property {() => void} kill
- * @typedef {{ id: string, draft: string, stop: (why: string) => void }} Run
+ * @typedef {{ id: string, draft: string, agent: string, waiting: boolean, stop: (why: string) => void }} Run
  */
 
 /** What the managers of all the projects share: the CLIs that are installed and the limits. */
@@ -45,12 +55,21 @@ export class AgentPool {
     this.managers = new Set();
     /** @type {{ at: number, list: Promise<any[]> } | null} */
     this.cache = null;
+    /** The ones that wait for their turn. @type {{ m: AgentManager, job: Job }[]} */
+    this.queue = [];
     /** Provider -> when it was last seen signed in. @type {Map<string, number>} */
     this.signedIn = new Map();
   }
 
-  /** Runs that go on or are being prepared. */
-  get busy() { return [...this.managers].reduce((n, m) => n + m.runs.size + m.starting.size, 0); }
+  get runs() { return [...this.managers].flatMap(m => [...m.runs.values()]); }
+
+  /** Starts the next ones, if there is room. */
+  pump() {
+    while (this.queue.length && this.runs.filter(r => !r.waiting).length < MAX_RUNS) {
+      const { m, job } = /** @type {{ m: AgentManager, job: Job }} */ (this.queue.shift());
+      if (m.runs.has(job.id)) m.launch(job);
+    }
+  }
 
   providers() {
     if (!this.cache || Date.now() - this.cache.at > 30_000) {
@@ -73,14 +92,18 @@ export class AgentManager {
    * @param {AgentPool} o.pool
    * @param {number} o.timeoutMs
    * @param {() => string} o.url
-   * @param {(draft: string) => string} o.openSession
+   * @param {(draft: string, agent: string) => string} o.openSession
    * @param {(token: string) => void} o.closeSession
    * @param {(draft: string) => boolean} o.hasDraft
    * @param {() => string} o.draftId
    * @param {(id: string, label: string) => any} o.newDraft
-   * @param {(run: string, draft: string, ev: any) => void} o.emit
-   * @param {(draft: string) => string[]} [o.earlier] what was asked in it before the current request
-   * @param {(draft: string, selection: string[], prompt: string, task?: string) => string} o.describe what a request should know of the document
+   * @param {(draft: string) => import('./drafts.mjs').Agent[]} o.team the agents of a draft, without the main one
+   * @param {(draft: string, agent: import('./drafts.mjs').Agent) => void} o.addAgent
+   * @param {(draft: string, node: string) => boolean} o.screen whether that is a top-level frame of the draft
+   * @param {(run: string, draft: string, agent: string, ev: any) => void} o.emit
+   * @param {(draft: string, agent: string) => string[]} [o.earlier] what was asked to it before the current request
+   * @param {() => string} [o.guides] the rules and skills of the person
+   * @param {(draft: string, agent: string, selection: string[], prompt: string, task?: string) => string} o.describe what a request should know of the document
    * @param {number} [o.idleMs]
    * @param {() => number} [o.imageCount] pictures that the person added
    * @param {import('./live.mjs').LivePreview} o.live
@@ -89,9 +112,9 @@ export class AgentManager {
     this.o = o;
     /** @type {Map<string, Run>} */
     this.runs = new Map();
-    /** By draft. @type {Map<string, Conversation>} */
+    /** By draft and agent, see keyOf. @type {Map<string, Conversation>} */
     this.conversations = new Map();
-    /** Drafts whose run is being prepared. @type {Set<string>} */
+    /** Conversations whose run is being prepared. @type {Set<string>} */
     this.starting = new Set();
     /** Started before its draft exists, for the next new request. @type {{ draft: string, conv: Conversation } | null} */
     this.spare = null;
@@ -109,24 +132,24 @@ export class AgentManager {
     return problem;
   }
 
-  /** The person is about to ask: have the CLI ready. It says nothing to the model. @param {any} m { provider, model?, draft? } */
+  /** The person is about to ask: have the CLI ready. It says nothing to the model. @param {any} m { provider, model?, draft?, agent? } */
   warm(m) {
     const next = this.warming.then(async () => {
-      const { provider, model = '', draft } = m;
+      const { provider, model = '', draft, agent = '' } = m;
       const a = this.o.pool.adapters.find(x => x.id === provider), cmd = a?.say && findCommand(a.bin);
       if (!a || !cmd || !goodModel(model) || this.closed) return;
-      const busy = () => this.closed || (draft !== undefined && (typeof draft !== 'string' || !this.o.hasDraft(draft) || this.starting.has(draft) || [...this.runs.values()].some(r => r.draft === draft)));
+      const busy = () => this.closed || (draft !== undefined && (!this.exists(draft, agent) || this.working(draft, agent)));
       if (busy() || await this.login(a, cmd) || busy()) return;
       if (draft === undefined) {
         if (this.spare && this.spare.conv.provider === a.id && this.spare.conv.worker?.model === model) return this.rest(this.spare.conv);
         this.dropSpare();
         const id = this.o.draftId(), conv = newConversation(a.id);
         this.spare = { draft: id, conv };
-        this.open(id, conv, a, cmd, model);
+        this.open(id, '', conv, a, cmd, model);
         return this.rest(conv);
       }
-      const conv = this.conversationOf(draft, a);
-      if (conv.worker?.model !== model) { conv.worker?.kill(); this.open(draft, conv, a, cmd, model); }
+      const conv = this.conversationOf(draft, agent, a);
+      if (conv.worker?.model !== model) { conv.worker?.kill(); this.open(draft, agent, conv, a, cmd, model); }
       this.rest(conv);
     }).catch(e => console.error(e)); // the run itself will tell the person
     return this.warming = next;
@@ -151,19 +174,24 @@ export class AgentManager {
     for (const { m, c } of idle.slice(0, -MAX_IDLE)) if (m.spare?.conv === c) m.dropSpare(); else c.worker?.kill();
   }
 
-  /** @param {string} draft @param {Adapter} a @returns {Conversation} */
-  conversationOf(draft, a) {
-    let conv = this.conversations.get(draft);
+  /** @param {unknown} draft @param {unknown} agent */
+  exists(draft, agent) { return typeof draft === 'string' && this.o.hasDraft(draft) && (agent === '' || this.o.team(draft).some(x => x.id === agent)); }
+  /** @param {string} draft @param {string} agent */
+  working(draft, agent) { return this.starting.has(keyOf(draft, agent)) || [...this.runs.values()].some(r => r.draft === draft && r.agent === agent); }
+
+  /** @param {string} draft @param {string} agent @param {Adapter} a @returns {Conversation} */
+  conversationOf(draft, agent, a) {
+    let conv = this.conversations.get(keyOf(draft, agent));
     if (!conv || conv.provider !== a.id) {
       if (conv) { conv.worker?.kill(); remove(conv.dir); }
       conv = newConversation(a.id);
-      this.conversations.set(draft, conv);
+      this.conversations.set(keyOf(draft, agent), conv);
     }
     return conv;
   }
 
-  /** What was selected when the current request of a draft was sent. @param {string} draft */
-  selection(draft) { return this.conversations.get(draft)?.selection ?? []; }
+  /** What was selected when its current request was sent. @param {string} draft @param {string} [agent] */
+  selection(draft, agent = '') { return this.conversations.get(keyOf(draft, agent))?.selection ?? []; }
 
   /**
    * @param {any} m the agent_run message
@@ -171,7 +199,7 @@ export class AgentManager {
    */
   async run(m) {
     const bad = (/** @type {string} */ message, code = 'bad_request') => ({ res: fail(code, message) });
-    const { prompt, model = '', selection = [], provider, task } = m;
+    const { prompt, model = '', selection = [], provider, task, agent = '', alone } = m;
     let draft = m.draft;
     const a = this.o.pool.adapters.find(x => x.id === provider);
     if (!a) return bad(`Unknown provider. Use one of: ${this.o.pool.adapters.map(x => x.id).join(', ')}.`);
@@ -180,12 +208,13 @@ export class AgentManager {
     if (!goodModel(model)) return bad('That model name is not valid.');
     if (!Array.isArray(selection) || selection.some(s => typeof s !== 'string' || !/^[\w-]{1,64}$/.test(s))) return bad('"selection" must be a list of node ids.');
     if (draft !== undefined && (typeof draft !== 'string' || !this.o.hasDraft(draft))) return bad('That draft no longer exists.', 'unknown_target');
-    if (draft && (this.starting.has(draft) || [...this.runs.values()].some(r => r.draft === draft))) return bad('An AI is already working on that draft. Wait for it or stop it first.', 'conflict');
-    if (this.o.pool.busy >= MAX_RUNS) return bad(`At most ${MAX_RUNS} runs at the same time. Stop one first.`, 'limit');
+    if ((draft || agent) && !this.exists(draft, agent)) return bad('That agent no longer exists.', 'unknown_target');
+    if (draft && this.working(draft, agent)) return bad('That AI is already working. Wait for it or stop it first.', 'conflict');
+    if (this.o.pool.runs.length >= MAX_QUEUE) return bad(`At most ${MAX_QUEUE} requests at the same time. Stop one first.`, 'limit');
 
     const cmd = findCommand(a.bin);
     if (!cmd) return bad(`${a.name} is not installed: the command "${a.bin}" was not found.`, 'not_installed');
-    const slot = draft ?? crypto.randomUUID();
+    const slot = draft ? keyOf(draft, agent) : crypto.randomUUID();
     this.starting.add(slot);
     try {
       await this.warming;
@@ -201,28 +230,79 @@ export class AgentManager {
         draft = res.id;
         if (s && fits) { this.conversations.set(draft, s.conv); this.spare = null; }
       }
-      const id = `r${crypto.randomBytes(4).toString('hex')}`;
-      // Registered now, so that the draft counts as busy and the run can be stopped before it begins.
-      let stopped = '';
-      this.runs.set(id, { id, draft, stop: why => { stopped = why; } });
-      const begin = () => {
-        this.o.emit(id, draft, { k: 'start', provider: a.id });
-        if (stopped) { this.runs.delete(id); return this.o.emit(id, draft, { k: 'error', message: stopped }); }
-        this.launch(id, draft, a, cmd, { prompt, model, selection, task });
-      };
-      return { res: { ok: true, run: id, draft }, begin };
+      const job = this.prepare(draft, agent, a, cmd, { prompt, model, selection, task, alone: alone === true });
+      return { res: { ok: true, run: job.id, draft }, begin: () => this.admit(job, true) };
     } finally {
       this.starting.delete(slot);
     }
   }
 
   /**
+   * Registers a run, so that its agent counts as busy and it can be stopped before it begins.
+   * @param {string} draft @param {string} agent @param {Adapter} a @param {Cmd} cmd @param {Input} input @returns {Job}
+   */
+  prepare(draft, agent, a, cmd, input) {
+    const id = `r${crypto.randomBytes(4).toString('hex')}`;
+    this.runs.set(id, { id, draft, agent, waiting: true, stop: why => { this.runs.delete(id); this.o.emit(id, draft, agent, { k: 'error', message: why }); } });
+    return { id, draft, agent, a, cmd, input };
+  }
+
+  /** It starts, or waits for its turn: what a person asks goes first. @param {Job} job @param {boolean} [first] */
+  admit(job, first) {
+    const { queue } = this.o.pool, entry = { m: this, job };
+    if (first) queue.unshift(entry); else queue.push(entry);
+    this.o.pool.pump();
+    if (this.runs.get(job.id)?.waiting) this.o.emit(job.id, job.draft, job.agent, { k: 'wait' });
+  }
+
+  /**
+   * The main agent of a draft, while it works, hands parts of its request to others: to new ones, or
+   * to the ones there are. All or nothing.
+   * @param {string} draft @param {any} tasks [{ name, task, screen? } | { agent, task }]
+   */
+  share(draft, tasks) {
+    const bad = (/** @type {string} */ message, code = 'bad_request') => fail(code, message);
+    const lead = [...this.runs.values()].find(r => r.draft === draft && !r.agent && !r.waiting), asked = this.conversations.get(draft)?.asked;
+    if (!lead || !asked) return bad('There is no request to share.');
+    if (asked.alone) return bad('The person wants this done by you alone. Do it yourself.', 'forbidden');
+    if (!Array.isArray(tasks) || !tasks.length || tasks.length > MAX_TASKS) return bad(`"tasks" must be a list of 1 to ${MAX_TASKS}.`, 'limit');
+    const team = this.o.team(draft), used = new Set(), text = (/** @type {unknown} */ s, /** @type {number} */ max) => typeof s === 'string' && !!s.trim() && s.length <= max;
+    for (const [i, t] of tasks.entries()) {
+      if (!text(t?.task, MAX_TASK)) return bad(`Task ${i}: "task" must say what to do, in at most ${MAX_TASK} characters.`, 'bad_value');
+      if (t.agent !== undefined) {
+        const known = team.find(x => x.id === t.agent);
+        if (!known) return bad(`Task ${i}: there is no agent "${String(t.agent).slice(0, 40)}". ${team.length ? `There are: ${team.map(x => `${x.id} (${x.name})`).join(', ')}.` : 'There are none yet: leave "agent" out and give a name.'}`, 'unknown_target');
+        if (used.has(t.agent) || this.working(draft, t.agent)) return bad(`Task ${i}: "${known.name}" already has something to do.`, 'conflict');
+        used.add(t.agent);
+      } else {
+        if (!text(t.name, 60)) return bad(`Task ${i}: give it a "name" of at most 60 characters.`, 'bad_value');
+        if (t.screen !== undefined && !(typeof t.screen === 'string' && this.o.screen(draft, t.screen))) return bad(`Task ${i}: there is no top-level frame "${String(t.screen).slice(0, 64)}". Create the screens first.`, 'unknown_node');
+      }
+    }
+    const fresh = tasks.filter(t => t.agent === undefined);
+    if (tasks.length === 1 && fresh.length) return bad('A single task is not worth sharing. Do it yourself.');
+    if (team.length + fresh.length > MAX_TEAM) return bad(`A draft has at most ${MAX_TEAM} agents. Give the task to one of them, with "agent": ${team.map(x => `${x.id} (${x.name})`).join(', ')}.`, 'limit');
+    if (this.o.pool.runs.length + tasks.length > MAX_QUEUE) return bad('Too many requests are going on. Do it yourself.', 'limit');
+    let n = Math.max(0, ...team.map(x => Number(x.id.slice(1)) || 0));
+    const jobs = tasks.map(t => {
+      const agent = t.agent ?? `a${++n}`;
+      if (t.agent === undefined) this.o.addAgent(draft, { id: agent, name: t.name.trim().replace(/\s+/g, ' '), screen: t.screen ?? '' });
+      const job = this.prepare(draft, agent, asked.a, asked.cmd, { prompt: t.task.trim(), model: asked.model, selection: [], whole: asked.prompt });
+      this.o.emit(job.id, draft, agent, { k: 'task', text: job.input.prompt });
+      return job;
+    });
+    for (const j of jobs) this.admit(j);
+    const names = new Map(this.o.team(draft).map(x => [x.id, x.name]));
+    return { ok: true, agents: jobs.map(j => ({ agent: j.agent, name: names.get(j.agent) })) };
+  }
+
+  /**
    * Starts the CLI of a conversation. Throws if it cannot.
-   * @param {string} draft @param {Conversation} conv @param {Adapter} a @param {{ file: string, args: string[] }} cmd @param {string} model
+   * @param {string} draft @param {string} agent @param {Conversation} conv @param {Adapter} a @param {Cmd} cmd @param {string} model
    * @returns {Worker}
    */
-  open(draft, conv, a, cmd, model) {
-    const token = this.o.openSession(draft);
+  open(draft, agent, conv, a, cmd, model) {
+    const token = this.o.openSession(draft, agent);
     const priv = fs.mkdtempSync(path.join(conv.dir, 'run-')); // outside the cwd; holds the session token, gone with the process
     let dead = false;
     /** @type {import('node:child_process').ChildProcess | undefined} */
@@ -240,8 +320,8 @@ export class AgentManager {
     const w = { model, child: /** @type {any} */ (null), on: () => {}, ended: () => {}, idleSince: 0, kill: gone };
     try {
       const { args, env } = a.command({
-        model, resume: conv.session || undefined, system: DESIGN_GUIDE, keep: !!a.say,
-        mcp: { command: NODE.file, args: [MCP_SCRIPT], env: { ...NODE.env, BLOODFG_URL: this.o.url(), BLOODFG_TOKEN: token, BLOODFG_DRAFT: draft } },
+        model, resume: conv.session || undefined, system: agent ? DESIGN_GUIDE : `${DESIGN_GUIDE}\n\n${SHARE_GUIDE}`, keep: !!a.say,
+        mcp: { command: NODE.file, args: [MCP_SCRIPT], env: { ...NODE.env, BLOODFG_URL: this.o.url(), BLOODFG_TOKEN: token, BLOODFG_DRAFT: draft, BLOODFG_ROLE: agent ? 'agent' : 'main' } },
         file: (name, content) => { const f = path.join(priv, name); fs.writeFileSync(f, content, { mode: 0o600 }); return f; },
       });
       const proc = w.child = child = start(cmd, args, { cwd: path.join(conv.dir, 'work'), env });
@@ -262,31 +342,31 @@ export class AgentManager {
     return w;
   }
 
-  /**
-   * @param {string} id @param {string} draft @param {Adapter} a @param {{ file: string, args: string[] }} cmd
-   * @param {{ prompt: string, model: string, selection: string[], task?: string }} input
-   */
-  launch(id, draft, a, cmd, { prompt, model, selection, task }) {
-    const conv = this.conversationOf(draft, a);
+  /** @param {Job} job */
+  launch({ id, draft, agent, a, cmd, input }) {
+    const { prompt, model, selection, task, alone, whole } = input;
+    const conv = this.conversationOf(draft, agent, a);
     conv.selection = selection.slice(0, 200);
+    conv.asked = { ...input, a, cmd };
     let ended = false;
     /** @type {NodeJS.Timeout | undefined} */
     let timer;
-    const progress = this.progress(id, draft);
+    const progress = this.progress(id, draft, agent);
     const finish = (/** @type {any} */ ev) => {
       if (ended) return;
       ended = true;
       clearTimeout(timer);
       progress.stop();
-      this.o.live.clear(draft);
+      this.o.live.clear(draft, agent);
       this.runs.delete(id);
       const w = conv.worker;
       if (w) { w.on = () => {}; w.ended = () => {}; }
-      const kept = this.conversations.get(draft) === conv;
+      const kept = this.conversations.get(keyOf(draft, agent)) === conv;
       // One that failed or was stopped may still be working: the next request starts another, which resumes the conversation.
       if (w && kept && a.say && ev.k === 'done') this.rest(conv); else w?.kill();
       if (!kept) remove(conv.dir);
-      this.o.emit(id, draft, ev);
+      this.o.emit(id, draft, agent, ev);
+      this.o.pool.pump();
     };
     const stop = (/** @type {string} */ why) => finish({ k: 'error', message: why });
     const failed = (/** @type {string} */ why, /** @type {number | null} */ code) => {
@@ -294,11 +374,12 @@ export class AgentManager {
       if (out) this.o.pool.signedIn.delete(a.id);
       stop(out ? loginMessage(`${a.name} is signed out.`, a) : `${a.name}: ${why}`);
     };
-    this.runs.set(id, { id, draft, stop });
+    this.runs.set(id, { id, draft, agent, waiting: false, stop });
+    this.o.emit(id, draft, agent, { k: 'start', provider: a.id });
     timer = setTimeout(() => stop(`Stopped: it took longer than ${Math.max(1, Math.round(this.o.timeoutMs / 60_000))} minutes. What it drew so far is in the draft.`), this.o.timeoutMs);
     try {
       if (conv.worker && (!a.say || conv.worker.model !== model)) conv.worker.kill();
-      const w = conv.worker ?? this.open(draft, conv, a, cmd, model);
+      const w = conv.worker ?? this.open(draft, agent, conv, a, cmd, model);
       clearTimeout(w.timer);
       w.idleSince = 0;
       /** @type {{ done?: boolean, error?: string }} */
@@ -308,8 +389,8 @@ export class AgentManager {
           if (ended) return;
           if ('session' in e) continue;
           if ('phase' in e || 'writing' in e || 'json' in e || 'written' in e) progress.on(e);
-          else if ('text' in e) this.o.emit(id, draft, { k: 'text', text: e.text });
-          else if ('tool' in e) this.o.emit(id, draft, { k: 'tool', name: shortName(e.tool), summary: summarize(e.tool, e.input) });
+          else if ('text' in e) this.o.emit(id, draft, agent, { k: 'text', text: e.text });
+          else if ('tool' in e) this.o.emit(id, draft, agent, { k: 'tool', name: shortName(e.tool), summary: summarize(e.tool, e.input) });
           else if ('done' in e) { if (a.say) finish({ k: 'done' }); else outcome.done = true; }
           else if (a.say) failed(lastLines(e.error), null);
           else outcome.error = e.error;
@@ -321,11 +402,16 @@ export class AgentManager {
       };
       const count = this.o.imageCount?.() ?? 0;
       const images = count ? `\n\n[The person added ${count} image(s) that you can use: call list_images to see them if the design has a place for them.]` : '';
-      const about = this.o.describe(draft, selection, prompt, task);
+      const about = this.o.describe(draft, agent, selection, prompt, task);
       // An AI that did not see them: bloodfg was closed since, or it is another one.
-      const earlier = conv.session ? [] : (this.o.earlier?.(draft) ?? []).slice(-10);
+      const earlier = conv.session ? [] : (this.o.earlier?.(draft, agent) ?? []).slice(-10);
       const before = earlier.length ? `\n\n[What the person asked before in this same draft, already answered:\n${earlier.map(p => `- ${p.slice(0, 500)}`).join('\n')}]` : '';
-      const message = prompt + before + (about && `\n\n${about}`) + images;
+      // The rules and skills go once, and again if they change.
+      const guides = this.o.guides?.() ?? '', known = conv.session ? conv.told ?? '' : '';
+      const rules = guides === known ? '' : `\n\n[${known ? 'The person changed the rules and skills. Forget the ones before. ' : ''}${guides || 'There are none now.'}]`;
+      conv.told = guides;
+      const part = whole ? `\n\n[This is your part of what the person asked. All of it, only to know where yours belongs:\n${whole.slice(0, 6000)}]` : alone ? '\n\n[Do all of this yourself: the person does not want it shared, so do not call share_work.]' : '';
+      const message = prompt + part + before + rules + (about && `\n\n${about}`) + images;
       if (a.say) w.child.stdin?.write(`${a.say(message)}\n`); else w.child.stdin?.end(message);
     } catch (e) {
       stop(`Could not start ${a.name}: ${/** @type {Error} */ (e).message}`);
@@ -334,9 +420,9 @@ export class AgentManager {
 
   /**
    * Tells the editor what the model is doing between two tool calls, and shows the nodes it has
-   * already written. @param {string} id @param {string} draft
+   * already written. @param {string} id @param {string} draft @param {string} agent
    */
-  progress(id, draft) {
+  progress(id, draft, agent) {
     let calls = 0, name = '', count = 0, last = '', sent = 0;
     /** @type {ReturnType<typeof readerFor>} */
     let reader = null;
@@ -349,9 +435,9 @@ export class AgentManager {
       clearTimeout(timer);
       timer = undefined;
       sent = Date.now();
-      this.o.live.add(draft, `${id}/${calls}`, ready);
+      this.o.live.add(draft, `${id}/${calls}`, ready, agent);
       ready = [];
-      this.o.emit(id, draft, { k: 'progress', phase: 'tool', name, count, last });
+      this.o.emit(id, draft, agent, { k: 'progress', phase: 'tool', name, count, last });
     };
     return {
       stop: () => { clearTimeout(timer); ready = []; },
@@ -375,37 +461,38 @@ export class AgentManager {
           calls++;
           name = shortName(e.writing); count = 0; last = '';
           reader = readerFor(name);
-          return this.o.emit(id, draft, { k: 'progress', phase: 'tool', name, count, last });
+          return this.o.emit(id, draft, agent, { k: 'progress', phase: 'tool', name, count, last });
         }
         // A new turn: every call of the one before has been answered.
-        if (e.phase === 'thinking') this.o.live.clear(draft);
+        if (e.phase === 'thinking') this.o.live.clear(draft, agent);
         reader = null;
-        this.o.emit(id, draft, { k: 'progress', phase: e.phase });
+        this.o.emit(id, draft, agent, { k: 'progress', phase: e.phase });
       },
     };
   }
 
-  /** @param {unknown} id */
-  stop(id) {
-    const run = this.runs.get(String(id));
-    if (!run) return fail('bad_request', 'That run is not active.');
-    run.stop('Stopped.');
+  /** @param {any} m { run }, or { draft } for all its agents @param {string} [why] */
+  stop({ run, draft }, why = 'Stopped.') {
+    // The ones that wait go first, so that none of them starts in the place of one that ends.
+    const runs = [...this.runs.values()].filter(r => (draft === undefined ? r.id === run : r.draft === draft)).sort((x, y) => Number(y.waiting) - Number(x.waiting));
+    if (!runs.length) return fail('bad_request', 'That run is not active.');
+    for (const r of runs) r.stop(why);
     return { ok: true };
   }
 
-  /** Its draft is gone: stop the run and drop the conversation. @param {string} draft @param {string} why */
+  /** Its draft is gone: stop the runs and drop the conversations. @param {string} draft @param {string} why */
   forget(draft, why) {
-    const conv = this.conversations.get(draft);
-    this.conversations.delete(draft);
-    for (const r of [...this.runs.values()]) if (r.draft === draft) r.stop(why);
-    if (conv) { conv.worker?.kill(); remove(conv.dir); }
+    const all = [...this.conversations].filter(([key]) => key === draft || key.startsWith(keyOf(draft, 'a')));
+    for (const [key] of all) this.conversations.delete(key);
+    if ([...this.runs.values()].some(r => r.draft === draft)) this.stop({ draft }, why);
+    for (const [, conv] of all) { conv.worker?.kill(); remove(conv.dir); }
   }
 
   /** @param {string} why */
   stopAll(why) {
     this.dropSpare();
-    for (const r of [...this.runs.values()]) r.stop(why);
-    for (const d of [...this.conversations.keys()]) this.forget(d, why);
+    for (const r of [...this.runs.values()].sort((x, y) => Number(y.waiting) - Number(x.waiting))) r.stop(why);
+    for (const key of [...this.conversations.keys()]) this.forget(key.split('/')[0], why);
   }
 
   /** Resolves when the temporary folders are gone too, or after a moment. */
@@ -416,6 +503,9 @@ export class AgentManager {
     await Promise.race([Promise.all(removing), new Promise(r => setTimeout(r, 3000).unref())]);
   }
 }
+
+/** The main agent of a draft is "", the others a1, a2... @param {string} draft @param {string} agent */
+const keyOf = (draft, agent) => (agent ? `${draft}/${agent}` : draft);
 
 /** @param {unknown} m */
 const goodModel = m => typeof m === 'string' && /^$|^[A-Za-z0-9][\w.:/[\]-]{0,99}$/.test(m);

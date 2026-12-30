@@ -1,6 +1,6 @@
 // What is drawn over the document: labels, selection, guides, rulers and draft marks.
 // Every line has a white casing, so the two inks read over any design and in both themes.
-import { state, readOnly } from './store.js';
+import { state, readOnly, talkKey } from './store.js';
 import { Renderer, RULER } from './render.js';
 import { partLabel, drawParts } from './parts-canvas.js';
 import { rectToScreen, rulerStep, union, HANDLES } from './geometry.js';
@@ -47,7 +47,10 @@ export class Overlay extends Renderer {
       ctx.fillStyle = state.selection.has(n.id) ? this.c['hand-text'] : this.c['booth-ink'];
       const mark = partLabel(ctx, d, n, s), text = fit(ctx, n.name, s.w - mark);
       ctx.fillText(text, s.x + mark, s.y - 11);
-      this.labels.push({ id: n.id, x: s.x, y: s.y - 21, w: mark + ctx.measureText(text).width, h: 21 });
+      const wide = mark + ctx.measureText(text).width;
+      this.labels.push({ id: n.id, x: s.x, y: s.y - 21, w: wide, h: 21 });
+      const by = state.teams.get(state.view)?.find(a => a.screen === n.id), t = by && state.talks.get(talkKey(state.view, by.id));
+      if (t?.run && s.w > wide + 100) { this.tagAt(t.waiting ? 'En espera' : 'Dibujando', s.x + s.w - 48, s.y - 23, this.c.machine); this.ui(12, 500); }
     }
   }
 

@@ -35,6 +35,12 @@ if (prompt.startsWith('hang')) {
   const { mcpServers: { bloodfg } } = JSON.parse(fs.readFileSync(at('--mcp'), 'utf8'));
   const c = new Client({ name: 'fake', version: '1' });
   await c.connect(new StdioClientTransport(bloodfg));
+  if (prompt.startsWith('share')) { // lays two screens and gives them away; what follows on the line are the tasks
+    const call = async (name, args) => { const r = await c.callTool({ name, arguments: args }); say({ kind: 'text', text: r.content[0].text }); };
+    if (!prompt.startsWith('share again')) await call('create_nodes', { nodes: ['one', 'two'].map((id, i) => ({ id, type: 'frame', name: id, x: i * 500, w: 390, h: 800 })) });
+    await call('share_work', { tasks: JSON.parse(prompt.split('\n')[0].replace(/^[^[]*/, '')) });
+    await c.close(); say({ kind: 'done' }); process.exit(0);
+  }
   const input = { nodes: [{ type: 'frame', name: 'From fake AI' }] };
   if (prompt.startsWith('stream')) {
     input.nodes = [

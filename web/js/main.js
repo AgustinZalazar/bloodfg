@@ -1,6 +1,6 @@
 // Wires the panels together: top bar, sheets, states, shortcuts, clipboard.
 import * as S from './store.js';
-import { state, on, doc, readOnly, select, selected, apply, history, setTool, setView, notify, rootsSelected } from './store.js';
+import { state, on, doc, atWork, readOnly, select, selected, apply, history, setTool, setView, notify, rootsSelected } from './store.js';
 import * as C from './canvas.js';
 import { initLayers, rename } from './layers.js';
 import { initProps } from './props.js';
@@ -79,7 +79,7 @@ function sheets() {
   }, el('span', {}, label));
   const focus = document.activeElement?.getAttribute('role') === 'tab';
   q('#sheets').replaceChildren(tab('main', 'Original', 'main', 'El documento'),
-    ...state.drafts.map(d => tab(d.id, d.label || d.id, state.talks.get(d.id)?.run ? 'draft running' : 'draft', `Borrador: ${d.label || d.id}`)));
+    ...state.drafts.map(d => tab(d.id, d.label || d.id, atWork(d.id) ? 'draft running' : 'draft', `Borrador: ${d.label || d.id}`)));
   const now = q('#sheets [aria-selected=true]');
   if (focus) now?.focus();
   now?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -126,7 +126,7 @@ function overlay() {
   if (!d) return say(state.status === 'offline' ? 'Sin conexión con el servidor' : 'Abriendo el documento…', state.status === 'offline' ? 'Comprueba que bloodfg está en marcha. Se conectará solo.' : '');
   if (!d.nodes.length && state.tool === 'select') {
     box.classList.add('empty');
-    if (readOnly()) return say('El borrador está vacío', state.talks.get(state.view)?.run ? 'El agente todavía no ha dibujado nada.' : '');
+    if (readOnly()) return say('El borrador está vacío', atWork(state.view) ? 'El agente todavía no ha dibujado nada.' : '');
     return say('Hoja en blanco', 'Dibuja un marco para empezar, o descríbele al agente lo que necesitas.',
       el('button', { type: 'button', class: 'quiet', onclick: () => pickTool('frame') }, icon('frame'), 'Dibujar un marco', el('kbd', {}, 'F')),
       el('button', { type: 'button', class: 'quiet', onclick: focusPrompt }, icon('send'), 'Pedir al agente', el('kbd', {}, 'A')));

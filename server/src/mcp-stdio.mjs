@@ -12,7 +12,7 @@ import { componentOp, engineNode, instanceOp, makeComponents } from './component
 
 const BIG = 150; // nodes; reading more than this at once costs many seconds
 
-const { BLOODFG_URL: URL_ = '', BLOODFG_TOKEN: TOKEN = '', BLOODFG_DRAFT: DRAFT = '', BLOODFG_SELECTION: SELECTION = '' } = process.env;
+const { BLOODFG_URL: URL_ = '', BLOODFG_TOKEN: TOKEN = '', BLOODFG_DRAFT: DRAFT = '', BLOODFG_SELECTION: SELECTION = '', BLOODFG_ROLE: ROLE = '' } = process.env;
 if (!URL_ || !TOKEN || !DRAFT) {
   console.error('bloodfg MCP: BLOODFG_URL, BLOODFG_TOKEN and BLOODFG_DRAFT are required. Run "npm run mcp-config" in the bloodfg folder to get them.');
   process.exit(1);
@@ -94,7 +94,10 @@ const nodeInput = z.strictObject({
 });
 const setInput = z.strictObject(z.object(fields).partial().shape);
 
-const server = new McpServer({ name: 'bloodfg', version: '0.1.0' }, { instructions: DESIGN_GUIDE });
+// bloodfg tells the rules and skills with each request. An AI connected by hand gets them here.
+let guides = '';
+if (!ROLE) try { guides = (await post('/api/guides', {})).text; } catch (e) { console.error(`bloodfg MCP: ${/** @type {Error} */ (e).message}`); }
+const server = new McpServer({ name: 'bloodfg', version: '0.1.0' }, { instructions: DESIGN_GUIDE + (guides && `\n\n${guides}`) });
 
 /**
  * @param {string} name @param {string} title @param {string} description @param {any} shape
@@ -175,6 +178,21 @@ tool('list_images', 'List images',
     if (!images.length) return 'There are none. Design without them.';
     return [{ type: 'text', text: `${DATA_NOTE}\n${JSON.stringify(images)}` }, ...(picture ? [{ type: 'image', data: picture, mimeType: 'image/png' }] : [])];
   });
+
+tool('read_skill', 'Read a skill',
+  'Returns a guide that the person added about how to design something. Read the ones that fit the request before you draw. Only for the names that you were told.',
+  { name: z.string().min(1).max(80) }, { read: true },
+  async ({ name }) => (await post('/api/guides', { skill: name })).text);
+
+if (ROLE === 'main') tool('share_work', 'Share the work',
+  'Gives parts of the request to other agents that work at the same time in this draft, one part each. Only for two or more whole screens or pieces of work of that size, after the common base exists: see SHARING THE WORK. They start at once. To ask more of an agent that exists, give "agent" instead of a name.',
+  { tasks: z.array(z.strictObject({
+    name: z.string().min(1).max(60).optional().describe('What it does in one to three words, in the language of the person, who sees it: "Pricing". For a new agent'),
+    screen: id.optional().describe('Id of the empty top-level frame that it has to fill'),
+    agent: id.optional().describe('An agent that exists already, instead of a new one'),
+    task: z.string().min(1).max(8000).describe('Everything it has to know to do its part well'),
+  })).min(1).max(8) }, {},
+  async ({ tasks }) => ({ working: (await post('/api/share', { tasks })).agents, next: 'They draw and check their own parts. End now with one sentence; do not wait for them.' }));
 
 tool('export_html', 'Export as HTML', 'Returns one frame as standalone HTML and CSS. Only needed when the person asks for code.',
   { id: id.describe('The frame to export') }, { read: true },

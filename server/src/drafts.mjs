@@ -1,6 +1,6 @@
 // The open drafts of a project on disk, in its drafts/ folder. Two files for each:
 //   <key>.json   { version, id, label, at, base }: the document it started from. Written once.
-//   <key>.jsonl  what came after, one line each and only added at the end: { ops } or { talk }.
+//   <key>.jsonl  what came after, one line each and only added at the end: { ops }, { talk } or { agent }.
 // Applying the same ops to the same base gives the same draft, ids included. What main has become
 // in the meantime does not matter until the draft is accepted, exactly as if it had stayed open.
 import fs from 'node:fs';
@@ -9,11 +9,12 @@ import crypto from 'node:crypto';
 import { writeAtomic } from './store.mjs';
 
 const RETRY_MS = 1000;
-const MAX_TALK = 400; // entries of one conversation
+export const MAX_TALK = 400; // entries of one conversation; a draft has one for each of its agents
 const CLOSED = 'bloodfg was closed while the AI was working. What it drew so far is in the draft.';
 
 /**
- * @typedef {{ run: string, at: number, prompt?: string, ev?: any }} Talk
+ * @typedef {{ run: string, at: number, agent?: string, prompt?: string, ev?: any }} Talk
+ * @typedef {{ id: string, name: string, screen: string }} Agent one that works beside the main one; `screen` is the frame it was given, or ""
  * @typedef {object} Record
  * @property {string} id
  * @property {string} label
@@ -21,6 +22,7 @@ const CLOSED = 'bloodfg was closed while the AI was working. What it drew so far
  * @property {string} file without extension
  * @property {string | null} head the first file, until it is written
  * @property {string[]} pending lines that are not written yet
+ * @property {Agent[]} agents
  * @property {number} size of the second file, as far as it is known to be whole
  */
 
@@ -90,28 +92,38 @@ export class DraftFiles {
     const size = bytes.lastIndexOf(10) + 1; // the last line may be cut
     const lines = bytes.subarray(0, size).toString('utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
     ask({ cmd: 'draft_new', id: head.id, label: head.label, file: head.base });
-    this.records.set(head.id, { id: head.id, label: head.label, at: head.at, file, head: null, pending: [], size });
+    this.records.set(head.id, { id: head.id, label: head.label, at: head.at, file, head: null, pending: [], agents: [], size });
     /** @type {Talk[]} */ const talk = [];
-    const going = new Set();
+    /** Run -> its agent. @type {Map<string, string | undefined>} */ const going = new Map();
     for (const l of lines) {
       if (l.ops) ask({ cmd: 'apply', target: head.id, ops: l.ops });
+      if (l.agent) this.agents(head.id).push(l.agent);
       if (!l.talk) continue;
       talk.push(l.talk);
-      if (['done', 'error'].includes(l.talk.ev?.k)) going.delete(l.talk.run); else going.add(l.talk.run);
+      if (['done', 'error'].includes(l.talk.ev?.k)) going.delete(l.talk.run); else going.set(l.talk.run, l.talk.agent);
     }
-    for (const run of going) { const t = { run, at: Date.now(), ev: { k: 'error', message: CLOSED } }; talk.push(t); this.add(head.id, { talk: t }); }
-    return talk.slice(-MAX_TALK);
+    for (const [run, agent] of going) { const t = { run, ...(agent && { agent }), at: Date.now(), ev: { k: 'error', message: CLOSED } }; talk.push(t); this.add(head.id, { talk: t }); }
+    return talk.slice(-MAX_TALK * (1 + this.agents(head.id).length));
+  }
+
+  /** The ones of a draft, without the main one. @param {string} id @returns {Agent[]} */
+  agents(id) { return this.records.get(id)?.agents ?? []; }
+
+  /** @param {string} id @param {Agent} agent */
+  addAgent(id, agent) {
+    this.agents(id).push(agent);
+    this.add(id, { agent });
   }
 
   /** @param {string} id @param {string} label @param {any} base what `save` returns of main */
   start(id, label, base) {
     const at = Math.max(Date.now(), ...[...this.records.values()].map(r => r.at + 1)), file = path.join(this.dir, keyOf(id));
-    const r = { id, label, at, file, head: JSON.stringify({ version: 1, id, label, at, base }), pending: [], size: 0 };
+    const r = { id, label, at, file, head: JSON.stringify({ version: 1, id, label, at, base }), pending: [], agents: [], size: 0 };
     this.records.set(id, r);
     this.write(r);
   }
 
-  /** @param {string} id @param {{ ops: any[] } | { talk: Talk }} line */
+  /** @param {string} id @param {{ ops: any[] } | { talk: Talk } | { agent: Agent }} line */
   add(id, line) {
     const r = this.records.get(id);
     if (!r) return;
