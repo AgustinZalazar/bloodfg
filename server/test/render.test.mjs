@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import zlib from 'node:zlib';
 import { findBrowser, tilesFor } from '../src/render.mjs';
 import { bearer, serve, session } from './helpers.mjs';
@@ -24,6 +25,11 @@ export function decode(base64) {
   }
   return { w, h, at: (x, y) => '#' + px.subarray((y * w + x) * n, (y * w + x) * n + 3).toString('hex') };
 }
+
+// A temp folder of its own, so that what other tests leave there does not count.
+const own = fs.mkdtempSync(path.join(os.tmpdir(), 'bloodfg-render-'));
+process.env.TEMP = process.env.TMP = process.env.TMPDIR = own;
+test.after(() => fs.rmSync(own, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 test('a picture of the draft is what the canvas shows, and content stays data', { skip }, async t => {
   const app = await serve(t, wasm), s = await session(app);

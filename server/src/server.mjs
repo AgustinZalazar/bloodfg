@@ -10,6 +10,7 @@ import { Store } from './store.mjs';
 import { contentType, resolveStatic } from './static.mjs';
 import { AgentManager } from './agents.mjs';
 import { loadAdapters } from './adapters.mjs';
+import { LivePreview } from './live.mjs';
 import { DesignRenderer, RenderError } from './render.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -45,6 +46,7 @@ export async function startServer(o = {}) {
     if (!ready) return; // opening the saved document: startServer reports it
     console.error(message);
     sessions.clear();
+    live.forgetAll();
     agents.stopAll('The engine crashed and the draft was lost.');
     broadcast({ t: 'error', error: { code: 'engine_crash', message } });
     broadcast({ t: 'changed', target: 'main', rev: engine.call({ cmd: 'doc' }).rev ?? 0 });
@@ -53,6 +55,7 @@ export async function startServer(o = {}) {
   const store = new Store(dataDir, engine);
   store.open();
   const renderer = new DesignRenderer(webDir);
+  const live = new LivePreview(engine, createEngine, (target, rev) => broadcast({ t: 'changed', target, rev }));
 
   function sendDrafts() {
     const res = engine.call({ cmd: 'draft_list' });
@@ -63,6 +66,7 @@ export async function startServer(o = {}) {
   function closeDraft(draft, why) {
     for (const [token, d] of sessions) if (d === draft) sessions.delete(token);
     agents.forget(draft, why);
+    live.forget(draft);
   }
 
   /** Runs a command and returns its response plus the notices to send after it. @param {any} req */
@@ -78,6 +82,7 @@ export async function startServer(o = {}) {
         case 'apply': {
           const target = req.target ?? 'main';
           if (target === 'main') return main();
+          live.landed(target, req.ops);
           broadcast({ t: 'changed', target, rev: res.rev });
           return sendDrafts(); // its op count changed
         }
@@ -86,12 +91,18 @@ export async function startServer(o = {}) {
         case 'draft_accept': main(); closeDraft(req.id, 'The draft was accepted.'); return sendDrafts();
         case 'draft_discard': closeDraft(req.id, 'The draft was discarded.'); return sendDrafts();
         case 'load':
-          main(); sessions.clear();
+          main(); sessions.clear(); live.forgetAll();
           agents.stopAll('Another document was loaded.');
           return sendDrafts();
       }
     };
     return { res, notify };
+  }
+
+  /** What a person's editor sees of a draft that is being written: see live.mjs. @param {any} req */
+  function watch(req) {
+    const res = req && typeof req === 'object' ? live.answer(req) : null;
+    return res && { res, notify() {} };
   }
 
   // ---- access checks ------------------------------------------------------------------
@@ -208,7 +219,7 @@ export async function startServer(o = {}) {
         const reply = (/** @type {any} */ res) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ t: 'res', rid: m?.rid ?? null, res })); };
         try {
           switch (m?.t) {
-            case 'cmd': { const { res, notify } = run(m.req); reply(res); return notify(); }
+            case 'cmd': { const { res, notify } = watch(m.req) ?? run(m.req); reply(res); return notify(); }
             case 'agents': return reply({ ok: true, providers: await agents.providers() });
             case 'agent_run': { const { res, begin } = await agents.run(m); reply(res); return begin?.(); }
             case 'agent_stop': return reply(agents.stop(m.run));
@@ -232,6 +243,8 @@ export async function startServer(o = {}) {
     hasDraft: id => engine.call({ cmd: 'draft_list' }).drafts?.some((/** @type {any} */ d) => d.id === id) ?? false,
     newDraft: label => { const { res, notify } = run({ cmd: 'draft_new', id: newDraftId(), label }); notify(); return res; },
     emit: (run, draft, ev) => broadcast({ t: 'agent', run, draft, ev }),
+    isEmpty: draft => engine.call({ cmd: 'doc', target: draft }).nodes?.length === 0,
+    live,
   });
 
   await new Promise((resolve, reject) => {

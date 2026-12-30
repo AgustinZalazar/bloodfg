@@ -30,6 +30,10 @@ if (prompt.includes('lento')) {
   if (old) { await apply([{ op: 'delete', id: 'dot' }]); say({ tool: 'mcp__bloodfg__delete_nodes', input: { ids: ['dot'] } }); }
   say({ text: 'He agrandado el título y quitado el círculo.' });
 } else {
+  say({ phase: 'thinking' }); await wait(200);
+  say({ writing: 'mcp__bloodfg__create_nodes' });
+  say({ json: '{"nodes":[{"id":"aviso","type":"frame","name":"Aviso","x":480,"y":80,"w":300,"sizeH":"hug","layout":"col","padX":20,"padY":20},' }); await wait(900);
+  say({ written: true });
   await apply([
     { op: 'create', node: { id: 'aviso', type: 'frame', name: 'Aviso', x: 480, y: 80, w: 300, h: 10, sizeH: 'hug', layout: 'col', gap: 8, padX: 20, padY: 20, radius: 10, fill: '#ffffff' } },
     { op: 'create', node: { type: 'text', name: 'Aviso título', parent: 'aviso', text: 'Mesa confirmada', fontSize: 20, fontWeight: 700 } },

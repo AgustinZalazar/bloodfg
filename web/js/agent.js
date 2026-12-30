@@ -2,7 +2,8 @@
 // Rule of the product: nothing here touches main except the "Aceptar" button.
 import { state, on, doc, selected, send, cmd, sync, setView, select, notify, fail, loadProviders } from './store.js';
 import { el, icon, menu, plural } from './dom.js';
-import { reveal } from './canvas.js';
+import { reveal, fit, viewRect } from './canvas.js';
+import { union, contains } from './geometry.js';
 
 const KEY = 'bloodfg.agent';
 const $ = {};
@@ -25,6 +26,7 @@ export function initAgent(host) {
   $.model = el('button', { class: 'select', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: pickModel });
   $.setup = el('div', { class: 'setup' });
   $.log = el('div', { class: 'log', role: 'log', 'aria-label': 'Actividad del agente', tabindex: 0 });
+  $.now = el('p', { class: 'note now', style: 'padding: 0 16px 10px' });
   $.review = el('section', { class: 'review', 'aria-label': 'Revisión del borrador' });
   $.context = el('div', { class: 'context' });
   $.prompt = el('textarea', { rows: 3, 'aria-label': 'Petición para el agente', maxLength: 20000 });
@@ -34,7 +36,7 @@ export function initAgent(host) {
   $.go = el('button', { type: 'button', class: 'go', onclick: () => (current()?.run ? stop() : submit()) });
   host.append(
     el('header', { class: 'agent-head' }, el('h2', {}, 'Agente'), $.who, $.model),
-    $.setup, $.log, $.review,
+    $.setup, $.log, $.now, $.review,
     el('div', { class: 'composer' }, $.context, $.prompt, el('div', { class: 'composer-foot' }, $.where, $.go)));
 
   $.log.addEventListener('wheel', () => requestAnimationFrame(track), { passive: true });
@@ -46,6 +48,8 @@ export function initAgent(host) {
   on('diff', review);
   on('selection doc', contextLine);
   on('agent-event', event);
+  on('doc', keepInView);
+  setInterval(now, 1000);
   head(); thread(); review(); contextLine(); buttons();
 }
 export const focusPrompt = () => $.prompt.focus();
@@ -152,7 +156,11 @@ async function stop() {
 function event({ run, draft, ev }) {
   const t = talk(draft), last = t.items.at(-1);
   t.finished ||= new Set();
+  if (ev.k === 'progress') { t.now = { ...ev, since: t.now?.phase === ev.phase && t.now?.name === ev.name ? t.now.since : Date.now() }; if (draft === state.view) now(); if (t.run === run) return; }
+  else t.now = { phase: 'thinking', since: Date.now() };
   if (t.run !== run && !t.finished.has(run)) { t.run = run; t.early ??= t.items.length; }
+  if (ev.k === 'progress') return;
+  if (ev.k === 'start') { t.began = Date.now(); t.camera = null; }
   if (ev.k === 'start') t.provider = providers().find(p => p.id === ev.provider)?.name || ev.provider;
   else if (ev.k === 'text') {
     if (last?.k === 'text' && last.run === run) last.text += `\n\n${ev.text}`;
@@ -182,6 +190,7 @@ function thread() {
     $.log.append(entry(it, i));
   });
   shownCount = t.items.length;
+  now();
   $.log.classList.toggle('working', !!t.run);
   if (follow) $.log.scrollTop = $.log.scrollHeight;
 }
@@ -197,7 +206,32 @@ function entry(it, i) {
   return el('div', { class: `entry ${it.k}`, 'data-i': i }, who && el('b', {}, who), verb && el('span', { class: 'verb' }, verb), el('span', { class: 'body' }, it.text));
 }
 
+/** One line that always says what the agent is doing, and for how long. */
+function now() {
+  const t = current(), n = t?.run && t.now;
+  $.now.hidden = !n;
+  if (!n) return;
+  const doing = n.phase === 'thinking' ? 'Pensando' : n.phase === 'writing' ? 'Escribiendo'
+    : n.name === 'create_nodes' ? (n.count ? `Dibujando ${plural(n.count, 'capa', 'capas')}: ${n.last || '…'}` : 'Empieza a dibujar')
+      : DOING[n.name] || VERB[n.name] || n.name;
+  const s = Math.floor((Date.now() - n.since) / 1000), all = Math.floor((Date.now() - (t.began || n.since)) / 1000);
+  const text = `${doing}${s > 2 ? ` · ${s} s` : ''}${all > s + 2 ? ` · ${all} s en total` : ''}`;
+  if ($.now.textContent !== text) $.now.textContent = text;
+}
+const DOING = { set_tokens: 'Elige los colores', update_nodes: 'Prepara cambios', inspect_layout: 'Va a comprobar el resultado', view_design: 'Va a mirar el diseño' };
+
+/** Keeps what the agent draws in view, until the person moves the canvas. */
+function keepInView() {
+  const t = current(), d = doc(), main = state.docs.main;
+  if (!t?.run || !d || !main || (t.camera && t.camera !== JSON.stringify(state.viewport))) return;
+  const box = union(d.res.filter(n => !main.resById.has(n.id))), v = viewRect();
+  if (!box) return;
+  if (!contains(v, box) || !contains(v, { x: box.x + box.w, y: box.y + box.h })) fit();
+  t.camera = JSON.stringify(state.viewport);
+}
+
 function intro() {
+  $.now.hidden = true;
   $.log.classList.remove('working');
   $.log.append(
     el('p', {}, 'Pide algo y el agente lo dibujará en un borrador, encima del original.'),

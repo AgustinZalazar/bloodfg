@@ -2,8 +2,10 @@
 // Runs the same requests on several models and saves timings, the document and an SVG of what the canvas shows.
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { startServer } from '../src/server.mjs';
 import { inspect } from '../src/inspect.mjs';
+import { DesignRenderer } from '../src/render.mjs';
 import { client, tmp } from './helpers.mjs';
 
 const CASES = {
@@ -35,6 +37,7 @@ function svg(nodes) {
 }
 
 const cleanup = [], t = { after: f => cleanup.push(f) }, dataDir = tmp(), results = [];
+const pictures = new DesignRenderer(fileURLToPath(new URL('../../web', import.meta.url)));
 const app = await startServer({ port: 0, dataDir, runTimeoutMs: 10 * 60_000 });
 try {
   const cookie = (await fetch(app.url + '/')).headers.getSetCookie()[0].split(';')[0];
@@ -52,13 +55,15 @@ try {
         draft = r.draft;
         const end = await c.until(m => m.t === 'agent' && m.run === r.run && ['done', 'error'].includes(m.ev.k), 11 * 60_000);
         const sec = ms => Math.round((ms - t0) / 100) / 10;
-        const mine = log.filter(m => m.at >= t0 && (m.run === r.run || m.target === draft)), ev = mine.filter(m => m.t === 'agent' && m.ev.k !== 'start');
+        const mine = log.filter(m => m.at >= t0 && (m.run === r.run || m.target === draft)), all = mine.filter(m => m.t === 'agent' && m.ev.k !== 'start'), ev = all.filter(m => m.ev.k !== 'progress');
+        // firstSeen: the first node on screen, even if its call is still being written. silence: longest time without a change or an activity line.
+        const seen = all.find(m => m.ev.k === 'progress' ? m.ev.name === 'create_nodes' && m.ev.count > 0 : /create/.test(m.ev.name));
         const { nodes, tokens } = await c.cmd({ cmd: 'doc', target: draft }), res = (await c.cmd({ cmd: 'resolve', target: draft })).nodes;
         let last = t0, silence = 0;
-        for (const m of mine.filter(m => m.t === 'changed' || m.ev.k !== 'start')) { silence = Math.max(silence, m.at - last); last = m.at; }
+        for (const m of mine.filter(m => m.t === 'changed' || !['start', 'progress'].includes(m.ev.k))) { silence = Math.max(silence, m.at - last); last = m.at; }
         const create = mine.find(m => m.t === 'agent' && m.ev.k === 'tool' && /create/.test(m.ev.name));
         const row = {
-          id, end: end.ev.k === 'done' ? 'ok' : end.ev.message, total: sec(last), firstSign: ev[0] && sec(ev[0].at), firstNodes: create && sec(create.at), silence: Math.round(silence / 100) / 10,
+          id, end: end.ev.k === 'done' ? 'ok' : end.ev.message, total: sec(last), firstSign: ev[0] && sec(ev[0].at), firstSeen: seen && sec(seen.at), firstNodes: create && sec(create.at), silence: Math.round(silence / 100) / 10,
           tools: ev.filter(m => m.ev.k === 'tool').map(m => `${sec(m.at)}s ${m.ev.name}`).join(', '), nodes: nodes.length, tokens: Object.keys(tokens).length,
           warnings: inspect(nodes, res).warnings, text: ev.filter(m => m.ev.k === 'text').map(m => m.ev.text).join('\n'),
         };
@@ -72,6 +77,8 @@ try {
         console.log(JSON.stringify(row));
         fs.writeFileSync(path.join(out, `${id}.json`), JSON.stringify({ row, tokens, nodes }));
         if (res.length) fs.writeFileSync(path.join(out, `${id}.svg`), svg(res));
+        if (res.length) for (const [i, p] of (await pictures.render(nodes, res)).entries()) fs.writeFileSync(path.join(out, `${id}${i ? `-${i + 1}` : ''}.png`), Buffer.from(p.png, 'base64'));
+        fs.writeFileSync(path.join(out, `${id}.log.json`), JSON.stringify(mine.map(({ at, ...m }) => ({ s: sec(at), ...m }))));
         for (const f of nodes.filter(n => !n.parent && n.type === 'frame').slice(0, 1)) fs.writeFileSync(path.join(out, `${id}.html`), (await c.cmd({ cmd: 'export_html', target: draft, id: f.id })).html);
       }
     }
@@ -79,6 +86,7 @@ try {
 } finally {
   for (const f of cleanup) f();
   await app.close();
+  await pictures.close();
   fs.rmSync(dataDir, { recursive: true, force: true });
   fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(results, null, 1));
 }

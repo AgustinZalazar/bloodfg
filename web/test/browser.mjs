@@ -217,7 +217,10 @@ const groups = {
     const quiet = () => p.until("state.view !== 'main' && !state.talks.get(state.view)?.run && state.talks.get(state.view)?.finished?.size", 'the agent ends', 15_000);
     await p.shot('agent-start');
     const rev = await p.js('return state.docs.main.rev');
-    await ask('Añade un aviso'); await quiet(); await p.until("doc().tree.byId.has('aviso') && state.diffs[state.view].added.length === 3");
+    await ask('Añade un aviso');
+    await p.until("state.talks.get(state.view)?.run && doc()?.tree.byId.has('aviso') && doc().nodes.length === state.docs.main.nodes.length + 1", 'a node shows before the call is sent');
+    await p.until("/Dibujando 1 capa: Aviso/.test(document.querySelector('.now').textContent)", 'progress'); await p.shot('writing');
+    await quiet(); assert.ok(await p.js("return document.querySelector('.now').hidden")); await p.until("doc().tree.byId.has('aviso') && state.diffs[state.view].added.length === 3");
     assert.equal(await p.js('return state.docs.main.rev'), rev, 'main untouched'); assert.equal(await p.main('aviso'), null);
     await p.js('(await import("/js/canvas.js")).fit()'); await sleep(80); await p.shot('draft-added');
     // continue the same draft

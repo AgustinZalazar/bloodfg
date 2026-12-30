@@ -111,7 +111,9 @@ Server to web:
 - `{"t":"res","rid":n,"res":{...}}` (`res` always has the engine's `ok`/`error` shape)
 - `{"t":"changed","target":"main"|draftId,"rev":n}` after any change, to every client (the web then asks for `resolve` and `doc`)
 - `{"t":"drafts","drafts":[...]}` when the list changes
-- `{"t":"agent","run":"id","draft":"id","ev":{...}}` with `ev` one of `{"k":"start","provider"}`, `{"k":"text","text"}`, `{"k":"tool","name","summary"}`, `{"k":"done"}`, `{"k":"error","message"}`
+- `{"t":"agent","run":"id","draft":"id","ev":{...}}` with `ev` one of `{"k":"start","provider"}`, `{"k":"text","text"}`, `{"k":"tool","name","summary"}`, `{"k":"done"}`, `{"k":"error","message"}`, or `{"k":"progress","phase"}` while the model works: `phase` is `"thinking"`, `"writing"` (a text) or `"tool"`, which adds `name` (the tool whose call is being written), `count` (nodes or tokens written so far) and `last` (name of the last one). A CLI that does not stream sends no progress
+
+While a `create_nodes` or `set_tokens` call is being written, `doc`, `resolve` and `draft_diff` of that draft over the WebSocket already include its finished nodes, and `changed` is sent as they grow, with a fractional `rev` between the draft's own ones. The draft itself, and what the AI reads, change only when the call arrives; what never arrives disappears. Nodes without an `id` are called `live_*` until then.
 
 Response to `agents`: `{"ok":true,"providers":[{"id","name","installed","version","loginHint","models":[...]}]}`.
 Response to `agent_run`: `{"ok":true,"run","draft"}`.

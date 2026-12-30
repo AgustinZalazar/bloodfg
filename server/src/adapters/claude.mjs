@@ -19,7 +19,7 @@ export default {
     const config = file('mcp.json', JSON.stringify({ mcpServers: { bloodfg: { type: 'stdio', ...mcp } } }));
     return {
       args: [
-        '-p', '--output-format', 'stream-json', '--verbose',
+        '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
         '--strict-mcp-config', '--mcp-config', config,
         '--tools', '', '--allowedTools', 'mcp__bloodfg__*', '--permission-mode', 'dontAsk',
         // No user, project or local settings: that leaves out hooks, plugins and CLAUDE.md.
@@ -29,12 +29,22 @@ export default {
         ...(model ? ['--model', model] : []),
         ...(resume ? ['--resume', resume] : []),
       ],
-      env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', ENABLE_TOOL_SEARCH: 'false' },
+      // The input of a tool call arrives as it is written, not when it is complete.
+      env: { CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', ENABLE_TOOL_SEARCH: 'false' },
     };
   },
 
   parse(m) {
     if (m.type === 'system' && m.subtype === 'init') return [{ session: m.session_id }];
+    if (m.type === 'stream_event') {
+      const { type, content_block: b, delta: d } = m.event ?? {};
+      if (type === 'message_start') return [{ phase: 'thinking' }];
+      if (type === 'content_block_start' && b?.type === 'tool_use') return [{ writing: b.name }];
+      if (type === 'content_block_start' && b?.type === 'text') return [{ phase: 'writing' }];
+      if (type === 'content_block_delta' && d?.type === 'input_json_delta' && d.partial_json) return [{ json: d.partial_json }];
+      if (type === 'content_block_stop') return [{ written: true }];
+      return [];
+    }
     if (m.type === 'assistant') {
       if (m.error) return []; // the result line repeats it
       return (m.message?.content ?? []).flatMap((/** @type {any} */ b) =>

@@ -166,14 +166,14 @@ tool('export_html', 'Export as HTML', 'Returns one frame as standalone HTML and 
 
 // ---- writing ----------------------------------------------------------------------------
 tool('create_nodes', 'Create nodes',
-  `Creates one or many nodes in a single step. Send a whole screen or section at once: parents first, children after, linked with "id" and "parent". If one node is wrong nothing is created and the error says which one (counting from 0).
+  `Creates one or many nodes in a single step. Send one section of the screen at a time, with all its nodes: parents first, children after, linked with "id" and "parent". If one node is wrong nothing is created and the error says which one (counting from 0).
 Build with auto-layout: frames with layout "row" or "col", gap and padding, "fill" and "hug" sizes. A button is a row frame with align and justify "center" and a text inside.
 Example: {"nodes":[{"id":"card","type":"frame","name":"Profile card","w":360,"sizeH":"hug","layout":"col","gap":12,"padX":24,"padY":24,"radius":12,"fill":"#ffffff","stroke":"#e5e7eb"},{"type":"text","name":"Name","parent":"card","text":"Ana Torres","fontSize":20,"fontWeight":700},{"type":"text","name":"Bio","parent":"card","text":"Product designer in Madrid","sizeW":"fill","fill":"#6b7280"}]}`,
   { nodes: z.array(nodeInput).min(1).max(500).describe('In drawing order: later siblings are placed after (in a row/col) or on top') }, {},
   async ({ nodes }) => {
     const { ids } = await apply(`Create ${nodes.length === 1 ? nodes[0].name ?? nodes[0].type : `${nodes.length} nodes`}`,
       nodes.map((/** @type {any} */ { index, ...node }) => ({ op: 'create', node, ...(index === undefined ? {} : { index }) })));
-    return { created: ids, next: 'Call inspect_layout to check the result.' };
+    return { created: ids, next: 'Go on with the next section, or call inspect_layout if this was the last one.' };
   });
 
 tool('update_nodes', 'Change nodes',
