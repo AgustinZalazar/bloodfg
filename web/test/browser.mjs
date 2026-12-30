@@ -246,6 +246,22 @@ const groups = {
     return [p, server];
   },
 
+  async painting() {
+    const server = await testServer({ empty: true }), p = await openPage(server.url, 'painting');
+    const node = (id, parent, more) => ({ op: 'create', node: { id, parent, type: 'frame', x: 0, y: 0, ...more } });
+    await p.js(`await S.cmd({ cmd: 'apply', label: 'x', ops: ${JSON.stringify([
+      node('phone', '', { w: 200, h: 200, radius: 60, fill: '#ffffff' }), node('bar', 'phone', { y: 100, w: 200, h: 100, fill: '#ff0000' }),
+      node('tight', '', { x: 300, w: 120, h: 40, fill: '#ffffff' }), node('pill', 'tight', { w: 120, h: 40, fill: '#ffffff', stroke: '#0000ff', strokeW: 4 }),
+    ])} }); S.select([])`);
+    await p.until('doc().nodes.length === 4'); await sleep(100); await p.shot('clips');
+    const pixels = await p.js(`const c = document.querySelector('#canvas'), k = c.width / c.getBoundingClientRect().width, v = state.viewport;
+      return [[4, 196], [196, 196], [100, 196], [30, 170], [360, 1], [360, 3], [360, 6], [301, 20], [419, 20], [360, 39]].map(([x, y]) => [...c.getContext('2d').getImageData((x * v.z + v.x) * k, (y * v.z + v.y) * k, 1, 1).data].slice(0, 3).join())`);
+    const [left, right, ...rest] = pixels, red = '255,0,0', blue = '0,0,255';
+    assert.ok(left !== red && right !== red && left === right, 'the round parent cuts the corners of its child: ' + left);
+    assert.deepEqual(rest, [red, red, blue, blue, '255,255,255', blue, blue, blue], 'the whole stroke is inside its box');
+    return [p, server];
+  },
+
   async states() {
     const server = await testServer({ empty: true }), p = await openPage(server.url, 'states');
     await p.shot('empty'); await p.press('#help'); await p.until("document.querySelector('dialog.help')"); await p.shot('help'); assert.ok(!(await p.js('return document.body.textContent')).includes('[object')); await p.key('Escape');

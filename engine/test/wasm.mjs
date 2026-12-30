@@ -1,4 +1,4 @@
-// Tests the real engine.wasm through its ABI. Usage: node engine/test/wasm.mjs [file.wasm]
+// Tests the real engine.wasm through its ABI. Usage: node engine/test/wasm.mjs [file.wasm] [only tests matching this regex]
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { load } from './abi.mjs';
@@ -7,7 +7,8 @@ const file = process.argv[2] ?? fileURLToPath(new URL('../dist/engine.wasm', imp
 const { imports, engine, x } = await load(file);
 const enc = new TextEncoder();
 const tests = [];
-const test = (name, run) => tests.push([name, run]);
+const only = new RegExp(process.argv[3] ?? '');
+const test = (name, run) => { if (only.test(name)) tests.push([name, run]); };
 
 const ok = (r) => { assert.equal(r.ok, true, JSON.stringify(r).slice(0, 400)); return r; };
 const bad = (r, code) => { assert.equal(r.ok, false, `expected ${code}`); assert.equal(r.error.code, code, r.error.message); return r.error.message; };
@@ -223,6 +224,20 @@ test('clip and opacity accumulate', () => {
   assert.deepEqual([b.a.clipRect, b.b.clipRect, b.c.clipRect, b.d.clipRect, b.c.opacity], [null, [0, 0, 100, 100], [50, 50, 50, 50], [50, 50, 50, 50], 0.25]);
 });
 
+test('clips keep the radius of each ancestor and drop those that cannot cut', () => {
+  const e = engine();
+  ok(apply(e, [
+    create({ type: 'frame', id: 'phone', x: 10, y: 10, w: 100, h: 200, radius: 40 }), create({ type: 'frame', id: 'bar', parent: 'phone', y: 150, w: 100, h: 50 }),
+    create({ type: 'rect', id: 'tab', parent: 'bar' }), create({ type: 'frame', id: 'mid', parent: 'phone', y: 60, w: 100, h: 50, radius: 999 }),
+    create({ type: 'rect', id: 'dot', parent: 'mid' }), create({ type: 'frame', id: 'open', parent: 'phone', clip: false }), create({ type: 'rect', id: 'free', parent: 'open' }),
+  ]));
+  const b = boxes(e), phone = [10, 10, 100, 200, 40];
+  assert.deepEqual([b.phone.clips, b.phone.clipRect], [[], null]);
+  assert.deepEqual([b.tab.clips, b.tab.clipRect], [[phone, [10, 160, 100, 50, 0]], [10, 160, 100, 50]], 'the bar reaches the round corners');
+  assert.deepEqual([b.dot.clips, b.dot.clipRect], [[[10, 70, 100, 50, 25]], [10, 70, 100, 50]], 'the frame in the middle does not');
+  assert.deepEqual(b.free.clips, [phone]);
+});
+
 test('save and load', () => {
   const e = engine();
   ok(apply(e, [{ op: 'token_set', name: 'p', value: '#010203' }, create({ type: 'frame', id: 'a', layout: 'row' }), create({ type: 'rect', id: 'b', parent: 'a', sizeW: 'fill', fill: '$p', x: 0.1, name: '"\\\n\u0001é' })]));
@@ -257,6 +272,13 @@ test('export_html escapes and uses flex', () => {
   assert.ok(html.includes('&lt;img src=x onerror=&quot;a&quot;&gt;&#39;&amp;') && html.includes('display:flex') && html.includes('var(--p)') && html.includes('<h1') && html.includes('<button'));
   for (const tag of ['main', 'button', 'h1', 'span']) assert.equal(html.split(`<${tag} `).length, html.split(`</${tag}>`).length, tag);
   bad(e.call({ cmd: 'export_html', id: 'zz' }), 'unknown_node');
+});
+
+test('export_html clips with round corners and keeps strokes inside', () => {
+  const e = engine();
+  ok(apply(e, [create({ type: 'frame', id: 'a', radius: 40, stroke: '#112233', strokeW: 2 }), create({ type: 'rect', parent: 'a' })]));
+  const rule = /\.n0\{(.*)\}/.exec(ok(e.call({ cmd: 'export_html', id: 'a' })).html)[1];
+  for (const part of ['border-radius:40px;', 'overflow:hidden;', 'box-shadow:inset 0 0 0 2px #112233;']) assert.ok(rule.includes(part), rule);
 });
 
 test('hostile bytes never trap', () => {
@@ -430,4 +452,4 @@ for (const [name, run] of tests) {
   try { run(); console.log(`ok   ${name} (${(performance.now() - s).toFixed(0)} ms)`); } catch (err) { failed++; console.log(`FAIL ${name}\n     ${String(err.stack ?? err).split('\n').slice(0, 12).join('\n     ')}`); }
 }
 console.log(`${tests.length - failed} of ${tests.length} passed`);
-process.exit(failed ? 1 : 0);
+process.exit(failed || !tests.length ? 1 : 0);

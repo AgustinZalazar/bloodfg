@@ -57,8 +57,8 @@ export class Renderer {
     this.rulers(d);
   }
 
-  // Clipping comes from the ancestors (not from clipRect) so rounded frames clip round
-  // and previews are right while dragging. A dragged layer is never clipped by what it leaves.
+  // Clipping comes from the ancestors (not from the engine's `clips`) so that previews are right
+  // while dragging. A dragged layer is never clipped by what it leaves.
   clips(d, id, memo) {
     if (!id || state.preview.get(id)?.root) return NONE;
     let c = memo.get(id);
