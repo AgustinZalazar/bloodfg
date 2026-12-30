@@ -31,6 +31,11 @@ test('repeated pieces are found, and only those', () => {
   assert.equal(describe({ nodes: e.nodes(), tokens: {} }, [], 'x', 'components'), said);
 });
 
+test('a piece with one more layer is told apart by that layer', () => {
+  const e = open(page, ...row('r1', 'Ana', '10'), ...row('r2', 'Beto', '20'), ['r2-n', 'r2', 'frame', { name: 'Counter' }], ...row('r3', 'Caro', '30'));
+  assert.match(describeRepeats({ nodes: e.nodes() }, []), /"differs":"(also has|lacks) \\"Counter\\"/);
+});
+
 test('a grid of states becomes variants, and the design does not change', async () => {
   const rows = ['a', 'b', 'c'].map((r, i) => [[r, 'page', 'frame', { name: `Line ${r}`, layout: 'row', sizeW: 'fill', h: 48, gap: 8 }], ...[0, 1, 2].flatMap(k => slot(`${r}${k}`, r, i === 1 && k === 1 ? 'Mine' : (i + k) % 2 ? 'Taken' : 'Free'))]).flat();
   const e = open(page, ...rows), before = e.picture();

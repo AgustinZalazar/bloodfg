@@ -392,7 +392,8 @@ pub fn free_uses(mut t: Tree, mut job: Job, s: u32) {
 }
 
 /// Makes `r` an instance of another component. A layer keeps its content when the new one has a layer
-/// of the same type and name; repeated names are paired in drawing order.
+/// of the same type and name; repeated names are paired in drawing order. The ones left over are paired in
+/// that order too when both sides have the same number of that type: one title is surely the other title.
 pub fn swap(mut t: Tree, mut job: Job, r: u32, main: u32) -> str fails { Fault } {
     let head = t.slots[r.to_u64()].node.clone()
     if head.source == "" || !is_root(t, r) {
@@ -408,19 +409,32 @@ pub fn swap(mut t: Tree, mut job: Job, r: u32, main: u32) -> str fails { Fault }
     // Flat, so that no layer has to go into one that is below it.
     for k in old { job.exec(mut t, .Move { id: k.clone(), parent: id.clone(), at: MAX_NODES }) }
     let taken: Vec<bool> = Vec.filled(old.len(), false)
+    let alone: Vec<u32> = []
     for w in t.walk(main) {
         if w.slot == main { continue }
         let kind = t.slots[w.slot.to_u64()].node.kind
         let name = t.slots[w.slot.to_u64()].node.name.clone()
+        let found = false
         for i in 0..old.len() {
             if taken[i] { continue }
-            let n = t.slots[(t.find(old[i]) ?? r).to_u64()].node.clone()
+            let n: view Node = t.slots[(t.find(old[i]) ?? r).to_u64()].node
             if n.kind != kind || source_name(t, n) != name { continue }
             taken[i] = true
-            n.source = t.id_of(w.slot)
-            n.own = n.own & CONTENT
-            put_node(mut t, mut job, move n)
+            found = true
+            follow_layer(mut t, mut job, old[i], w.slot)
             break
+        }
+        if !found { alone.push(w.slot) }
+    }
+    for kind in [Kind.Text, Kind.Icon, Kind.Rect, Kind.Ellipse, Kind.Frame] {
+        let mine: Vec<u64> = []
+        for i in 0..old.len() { if !taken[i] && t.slots[(t.find(old[i]) ?? r).to_u64()].node.kind == kind { mine.push(i) } }
+        let theirs: Vec<u32> = []
+        for k in alone { if t.slots[k.to_u64()].node.kind == kind { theirs.push(k) } }
+        if mine.len() != theirs.len() { continue }
+        for i in 0..mine.len() {
+            taken[mine[i]] = true
+            follow_layer(mut t, mut job, old[mine[i]], theirs[i])
         }
     }
     let i = old.len()
@@ -434,6 +448,15 @@ pub fn swap(mut t: Tree, mut job: Job, r: u32, main: u32) -> str fails { Fault }
     sync(mut t, mut job, r)?
     settle_size(mut t, mut job, r, main)
     id
+}
+
+/// A layer of an instance follows another one and keeps only the content that it changed.
+priv fn follow_layer(mut t: Tree, mut job: Job, id: str, to: u32) {
+    let .Some(s) = t.find(id) else { return }
+    let n = t.slots[s.to_u64()].node.clone()
+    n.source = t.id_of(to)
+    n.own = n.own & CONTENT
+    put_node(mut t, mut job, move n)
 }
 
 /// The name of the layer in the component: the instance may have renamed its own.

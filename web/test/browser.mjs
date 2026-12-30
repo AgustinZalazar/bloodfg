@@ -315,6 +315,12 @@ const groups = {
     await p.key('Delete'); await p.button('Separar y borrar', '.ask-box'); await has(`!doc().tree.byId.has('h1') && doc().tree.byId.get('${free}').source === ''`, 'detached and deleted'); await p.js("document.querySelector('#canvas').focus()"); await p.key('z', 'ctrl'); await has("doc().tree.byId.has('h1')");
     // detach
     await pick(dropped); await p.press('.part-props [data-k=detach]'); await has(`doc().tree.byId.get('${dropped}').source === ''`, 'detached');
+    // a component of light texts without a background is seen in the panel, and a dark one too
+    await act([['pale', '#fafafa'], ['inky', '#111111']].flatMap(([id, fill]) => [{ op: 'create', node: { id, type: 'frame', name: id, x: 900, w: 80, h: 40, fill: '' } }, { op: 'create', node: { type: 'text', parent: id, text: 'Hola', fill } }, { op: 'component', id }]));
+    await p.press('#tab-parts');
+    const behind = name => p.js(`return [...document.querySelectorAll('.parts .thumb')].find(c => c.parentElement.textContent.includes('${name}'))?.style.background || ''`);
+    await p.until("document.querySelector('.parts').textContent.includes('inky')", 'both listed'); await p.shot('parts-thumbs');
+    assert.deepEqual([await behind('pale'), await behind('inky')], ['rgb(27, 29, 33)', 'rgb(255, 255, 255)']); await act([{ op: 'delete', id: 'pale' }, { op: 'delete', id: 'inky' }]); await p.press('#tab-layers');
     // the agent finds what is repeated
     await p.js("S.select(['row'])"); await act([{ op: 'detach', id: free }]); await act([{ op: 'detach', id: 'h1' }]);
     await p.press('#tab-parts'); await p.button('Armar componentes', '.parts'); await has("state.view !== 'main' && !state.talks.get(state.view)?.run && state.diffs[state.view]?.changed.length", 'the draft');
