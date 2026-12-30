@@ -29,7 +29,7 @@ async function launch() {
 }
 
 const opened = {};
-async function openPage(url, name) {
+async function openPage(url, name, { home = false } = {}) {
   const port = await launch();
   const target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page');
   const ws = new WebSocket(target.webSocketDebuggerUrl), waiting = new Map(), problems = [];
@@ -83,8 +83,8 @@ async function openPage(url, name) {
     selected: () => js('return [...state.selection]'),
     close: () => ws.close(),
   };
-  await until('S.doc() && Array.isArray(state.providers)', 'document open', 10_000);
-  await js('await S.setViewport({ x: 120, y: 60, z: 1 })');
+  if (home) await until("state.projectsReady && document.querySelector('#places button')", 'start screen', 10_000);
+  else { await until('S.doc() && Array.isArray(state.providers)', 'document open', 10_000); await js('await S.setViewport({ x: 120, y: 60, z: 1 })'); }
   return page;
 }
 
@@ -286,6 +286,74 @@ const groups = {
     // Behind them is the desk, grey and shaded by the sheets, so both corners need not be equal.
     for (const c of [left, right]) { const v = c.split(',').map(Number); assert.ok(Math.max(...v) - Math.min(...v) < 20, 'the round parent cuts the corners of its child: ' + c); }
     assert.deepEqual(rest, [red, red, blue, blue, '255,255,255', blue, blue, blue], 'the whole stroke is inside its box');
+    return [p, server];
+  },
+
+  async projects() {
+    const server = await testServer(), p = await openPage(server.home, 'projects', { home: true });
+    // While a page is being replaced there is nothing to ask.
+    const arrive = async (want, what) => { for (const end = Date.now() + 8000; Date.now() < end; await sleep(40)) try { if (await p.js(`return !!(document.readyState === 'complete' && (${want}))`)) return; } catch { /* leaving */ } throw new Error('Timed out: ' + what); };
+    const editor = name => arrive(`location.pathname.startsWith('/p/') && S.doc() && document.querySelector('#project').textContent.includes(${JSON.stringify(name)})`, 'editor of ' + name);
+    const start = () => arrive("location.pathname === '/' && state.projectsReady && document.querySelector('#grid').children.length", 'start screen');
+    const names = () => p.js("return [...document.querySelectorAll('#grid .card-name')].map(e => e.textContent)");
+    const card = name => p.js(`return [...document.querySelectorAll('#grid .project')].find(c => c.querySelector('.card-name').textContent === ${JSON.stringify(name)})?.dataset.id || ''`);
+    const option = async (name, item) => { await p.press(`[data-id="${await card(name)}"] [aria-haspopup]`); await p.button(item, '.menu'); };
+    const said = (text, inside, on = p) => on.until(`document.querySelector(${JSON.stringify(inside)})?.textContent.includes(${JSON.stringify(text)})`, text);
+    const retype = async text => { await p.key('a', 'ctrl'); await p.type(text); };
+
+    // the card, with its picture, and the names
+    assert.deepEqual(await names(), ['La Taberna']);
+    await p.until("document.querySelector('#grid img')?.naturalWidth > 100", 'thumbnail drawn'); await p.shot('home');
+    for (const end = Date.now() + 5000; !server.work.disk.list()[0].thumb && Date.now() < end;) await sleep(30);
+    assert.ok(server.work.disk.list()[0].thumb, 'and kept');
+    await p.js("document.querySelector('#grid a').focus()"); await p.key('F2'); await p.until("document.querySelector('dialog input')"); await retype('Casa <b>Pepe</b>'); await p.key('Enter');
+    await p.until("document.querySelector('.card-name').textContent === 'Casa <b>Pepe</b>'", 'renamed with the keyboard');
+    // create, and come back
+    await p.press('#new'); await p.until("document.querySelector('dialog input')"); await retype('Web nueva'); await p.key('Enter');
+    await editor('Web nueva'); const fresh = await p.js('return S.project'); assert.equal(await p.js('return doc().nodes.length'), 0);
+    await p.js("await S.cmd({ cmd: 'apply', label: 'x', ops: [{ op: 'token_set', name: 'vino', value: '#0044cc' }, { op: 'create', node: { id: 'hoja', type: 'frame', name: 'Hoja', w: 200, h: 200, fill: '$vino' } }] })");
+    await p.send('Page.reload'); await editor('Web nueva'); await arrive("doc().tree.byId.has('hoja')", 'the same project after reloading');
+    await p.press('#project'); await p.shot('project-menu'); await p.button('Casa <b>Pepe', '.menu'); await editor('Casa <b>Pepe'); await arrive("doc().tree.byId.has('title')", 'switched');
+    await p.js('history.back()'); await editor('Web nueva'); assert.equal(await p.js('return S.project'), fresh, 'back works');
+    // two pages with different projects at once
+    const q = await openPage(server.url, 'projects-2');
+    await p.js("await S.cmd({ cmd: 'apply', label: 'x', ops: [{ op: 'create', node: { id: 'solo', type: 'rect' } }] })"); await p.until("doc().tree.byId.has('solo')");
+    assert.equal(await q.main('solo'), null); assert.ok(await q.main('title'));
+    // send a screen: a color with the same name and another value keeps the look
+    const wine = await q.js("return doc().tokens.vino");
+    await q.js("S.select(['screen'])"); await q.press('[data-k=send-out]'); await q.until("document.querySelector('dialog.send')"); await sleep(100); await q.shot('send');
+    await q.js(`document.querySelector('.targets input[value="${fresh}"]').click()`); await q.button('Mover', 'dialog footer');
+    await q.until("!document.querySelector('dialog') && !doc().tree.byId.has('screen')", 'gone from here'); await p.until("doc().tree.byId.has('screen')", 'and there at once');
+    assert.equal(await p.js("return doc().tokens['vino-2']"), wine); assert.equal(await p.js("return doc().res.find(n => n.id === 'h0').fill"), wine); assert.equal(await p.js("return doc().tokens.vino"), '#0044cc');
+    await said('movido a «Web nueva»', '#toast', q);
+    await q.js("document.querySelector('#canvas').focus()"); await q.key('z', 'ctrl'); await q.until("doc().tree.byId.has('title')", 'undo brings it back');
+    // an AI goes on while the person is in another project
+    await q.js("document.querySelector('#agent textarea').focus()"); await q.type('lento'); await q.key('Enter'); await q.until("state.view !== 'main' && doc()?.nodes.length > 14", 'drawing');
+    const draft = await q.js('return state.view');
+    await p.js("location.href = '/'"); await start(); await said('IA trabajando', '#grid'); await p.shot('home-working');
+    await q.js("location.href = '/'"); await sleep(400);
+    await p.js(`document.querySelector('[data-id="${server.url.split('/').at(-1)}"] a').click()`); await editor('Casa <b>Pepe');
+    await arrive(`state.drafts.length && (S.setView('${draft}'), document.querySelector('.log')?.textContent.includes('lento'))`, 'the conversation is back');
+    const steps = await p.js('return doc().nodes.length'); await p.until(`doc().nodes.length > ${steps}`, 'and it goes on'); await p.shot('talk-back');
+    await p.button('Detener', '#agent'); await p.until('!state.talks.get(state.view)?.run', 'stopped');
+    // the trash: it says what is lost, gives back, and erases only after asking again
+    await p.js("location.href = '/'"); await start(); await option('Casa <b>Pepe</b>', 'Mover a la papelera'); await said('Se perderá el borrador', 'dialog'); await p.shot('trash-ask');
+    await p.button('Cancelar', 'dialog'); assert.equal((await names()).length, 2);
+    await option('Casa <b>Pepe</b>', 'Duplicar'); await p.until("document.querySelectorAll('#grid .project').length === 3", 'duplicated');
+    await option('Casa <b>Pepe</b> (copia)', 'Mover a la papelera'); await p.button('Mover', 'dialog'); await p.until("document.querySelectorAll('#grid .project').length === 2");
+    const inTrash = () => server.work.disk.list().filter(e => e.trashed).length; assert.equal(inTrash(), 1);
+    await p.button('Papelera', '#places'); await p.button('Restaurar', '#grid'); await p.until("!document.querySelector('#grid .project')"); assert.equal(inTrash(), 0); await p.shot('trash-empty');
+    await p.button('Proyectos', '#places'); await option('Casa <b>Pepe</b> (copia)', 'Mover a la papelera'); await p.button('Mover', 'dialog'); await p.until("document.querySelectorAll('#grid .project').length === 2");
+    await p.button('Papelera', '#places'); await p.button('Eliminar', '#grid'); await said('No se puede deshacer', 'dialog'); assert.equal(server.work.disk.entries.size, 3, 'not yet');
+    await p.button('Eliminar para siempre', 'dialog'); await p.until("!document.querySelector('#grid .project')"); assert.equal(server.work.disk.entries.size, 2);
+    // split: one project for each design
+    await p.button('Proyectos', '#places'); await option('Web nueva', 'Dividir'); await p.until("document.querySelectorAll('.group-card').length === 3", 'proposed groups'); await p.shot('split');
+    await p.button('Crear 2 proyectos', 'dialog'); await p.until("!document.querySelector('dialog') && document.querySelectorAll('#grid .project').length === 4", 'split');
+    assert.deepEqual(new Set(await names()), new Set(['Casa <b>Pepe</b>', 'Web nueva', 'Reserva', 'solo'].map(n => (n === 'solo' ? 'rect' : n))));
+    // looking for one, and an address that is not a project
+    await p.key('/'); await p.type('RESÉR'); await p.until("document.querySelectorAll('#grid .project').length === 1"); assert.deepEqual(await names(), ['Reserva']); await p.key('Escape');
+    await p.js("location.href = '/p/p0000000000ff'"); await start(); await said('ya no existe', '#toast');
+    await q.close(); p.problems.push(...q.problems);
     return [p, server];
   },
 

@@ -7,7 +7,7 @@ web/ (browser editor) --WebSocket--> server/ (Node, 127.0.0.1) --calls--> engine
 AI CLI (claude, codex, gemini...) --MCP stdio--> server/src/mcp-stdio.mjs --HTTP--> server/
 ```
 
-The engine in the server is the only authority on document state. The web and the AIs only send commands.
+The engine in the server is the only authority on document state, with one instance for each open project. The web and the AIs only send commands.
 Change this file only through the coordinator (the main agent).
 
 ## 1. Engine ABI
@@ -54,7 +54,7 @@ Node (every field is always present in output; all but `type` are optional on in
 | `gradient` | string | `""`. Linear gradient painted over `fill`, only for frame, rect and ellipse: `"<angle> <color> <color>..."`, 2 to 6 colors (hex or `$token`), each with an optional position in %: `"135 $primary #0ea5e9@80"`. Angles as in CSS: 90 to the right, 180 down |
 | `shadow` | string | `""`. Outer shadows, only for frame, rect and ellipse: `"<x> <y> <blur> <spread> <color>"`, up to 4 separated by commas, the first on top, as in CSS `box-shadow`. `spread` may be left out on input |
 | `font` | string | `""` = Arial. Only for texts, not inherited: `Inter`, `DM Sans`, `Space Grotesk`, `Bricolage Grotesque`, `Fraunces`, `Playfair Display`, `Lora` or `JetBrains Mono` (`web/fonts`, regular and bold) |
-| `image` | string | `""`. Only for frame, rect and ellipse: the id of a picture of the document (32 hex characters, see Images in section 4), painted over `fill` and under `gradient`. The engine does not check that it exists |
+| `image` | string | `""`. Only for frame, rect and ellipse: the id of a picture of the project (32 hex characters, see Images in section 4), painted over `fill` and under `gradient`. The engine does not check that it exists |
 | `fit` | `"cover" \| "contain"` | `cover`: how `image` fills the box, centered, as in CSS `background-size` |
 
 Tokens: map of name to color, for example `primary` -> `#4f46e5`; used as `"$primary"`. An unknown token is `bad_value`.
@@ -97,31 +97,59 @@ Strokes are drawn inside the node's box, like a CSS border, so a clipping parent
 ## 4. Server
 
 Node 22 ESM, plain JavaScript with JSDoc types. Starts with `npm start`, port 4317 (`PORT`), binds only 127.0.0.1.
-Serves `web/`. Saves main to `data/document.json` (atomic write, debounced, flushed on exit).
+Serves `web/`: `/` is the start screen (`home.html`), `/p/<project>` the editor (`index.html`). A project that does not exist goes to `/?falta`.
+
+### Projects
+
+A project has its own document, tokens, images, undo history, drafts and AI conversations. On disk, `data/projects/<id>/`:
+
+| File | What |
+|---|---|
+| `document.json` | main: what `save` returns (atomic write, debounced, flushed on exit) |
+| `assets/` | its images |
+| `project.json` | `{"version":1,"name","created","trashed"?,"from"?}`, or `{"erasing":true}`. `trashed` = when it went to the trash. `from` = hash of the old single document it was made of |
+| `thumb-<key>.webp` | thumbnail; `key` changes with every save of the document |
+
+- Ids are made by the server (`p` and 12 hex characters) and are the only thing that becomes a path (`server/src/projects.mjs`). Names are free text of up to 80 characters and may repeat.
+- A new project is written in `.new-<id>` and renamed when it is whole. Leftovers are removed at the next start.
+- Deleting is a mark, `trashed`. Only a project with that mark can be erased; an erase that is interrupted goes on at the next start.
+- A document that cannot be read is left alone: that project answers `project_damaged` and the others work.
+- `server/src/workspace.mjs` opens a project when it is needed and closes it after 30 minutes without pages, runs, unsaved changes or drafts. Undo history, drafts and conversations live in memory and end then, or when the server stops.
+- First start with data of the version without projects (`server/src/migrate.mjs`): `data/document.json` and `data/assets` are copied to a project, and then renamed to `document.backup.json` and `assets.backup`. While `document.json` is there, the work is not finished and the next start goes on.
+
+Sending screens (top-level nodes) to another project is in one file, `server/src/transfer.mjs`. It copies every field without knowing them: `$token` and image ids are recognized in any string at any depth, except in the fields that hold free text or names (`FREE`), and `REFS` lists the fields with the id of another node. A field that points to a node outside its screen has to be added in `withInside`. A token whose name is taken by another color is renamed (`primary-2`), and so is a node id. The destination is saved to disk before anything leaves the origin; leaving is one undo step.
+
+### Access
 
 Security: check `Host` (127.0.0.1/localhost + port) on everything and `Origin` on WebSocket and POST. A random token per start is required:
 the browser gets it in a `SameSite=Strict; HttpOnly` cookie with the page; agents get it in the `BLOODFG_TOKEN` environment variable and send `Authorization: Bearer`.
 
-HTTP:
-- `POST /api/engine`: an engine command, returns its response. A Bearer caller has a session token bound to a draft: it may only `apply`, `doc`, `resolve`, `draft_diff` and `export_html` on that draft; the server enforces it.
+HTTP. The page names the project in the address, `?p=<project>`; a session token belongs to one project, and `p` is ignored.
+- `POST /api/engine?p=`: an engine command, returns its response. A Bearer caller has a session token bound to a project and a draft: it may only `apply`, `doc`, `resolve`, `draft_diff` and `export_html` on that draft; the server enforces it.
+- `POST /api/projects`, page only: a request about projects, below.
+- `POST /api/thumb?p=&k=`, page only: the body is the thumbnail (WebP, 600 KB at most) that the start screen drew of the document `k`; `conflict` if it has changed since. `GET /p/<project>/thumb?k=` returns it.
+- `POST /api/mcp-session` `{"project"?}`, page only: a new draft and its token for an AI connected by hand: `{"ok":true,"project":{"id","name"},"draft","token"}`. `project` is an id or a name; without it, the only project there is. If it is not clear which one, `unknown_project` with the list.
 - `POST /api/selection`, Bearer only: `{"ok":true,"ids":[...]}`, what the person had selected when they sent the current request.
 - `POST /api/render` `{"id"?}`, Bearer only: pictures of the session's draft, `{"ok":true,"images":[{"x","y","w","h","scale","png"}]}` (`png` in base64, page coordinates, at most 3 pictures of 1400x1500 and 3.5 MB together). Errors: `unknown_node`, `no_picture` (no Chrome or Edge, nothing to see, or it failed). An installed Chrome or Edge without a window, with a temporary profile, runs the editor's `web/js/render.js`; content enters as data painted on a canvas and the page has no network. `BLOODFG_BROWSER` chooses another browser.
-- Images. `POST /api/images` from the editor page (cookie and Origin; the body is the file, `x-name` its name URI-encoded): `{"ok":true,"id","name","ext","w","h","bytes"}`, or `bad_value` (not PNG, JPEG or WebP by its bytes) or `limit` (10 MB, 10000 px per side, 40 megapixels; 500 images or 500 MB in all). Files are kept in `data/assets/<id>.<ext>`, the id being a hash of the content; nothing deletes them. The page writes every picture again as WebP of at most 2400 px before sending it, which also drops the metadata of photos. The same URL with a Bearer token returns what the AI may use: `{"ok":true,"images":[{"id","name","w","h"}],"picture"}` (the newest 24, `picture` = PNG sheet in base64, or `""`). An agent's `apply` with an unknown `image` is `bad_value`.
-- `GET /assets/<id>`: the image, only with the cookie of the page.
+- Images. `POST /api/images?p=` from the editor page (cookie and Origin; the body is the file, `x-name` its name URI-encoded): `{"ok":true,"id","name","ext","w","h","bytes"}`, or `bad_value` (not PNG, JPEG or WebP by its bytes) or `limit` (10 MB, 10000 px per side, 40 megapixels; 500 images or 500 MB in all). Files are kept in `assets/<id>.<ext>` of the project, the id being a hash of the content; nothing deletes them. The page writes every picture again as WebP of at most 2400 px before sending it, which also drops the metadata of photos. The same URL with a Bearer token returns what the AI may use: `{"ok":true,"images":[{"id","name","w","h"}],"picture"}` (the newest 24, `picture` = PNG sheet in base64, or `""`). An agent's `apply` with an unknown `image` is `bad_value`.
+- `GET /p/<project>/assets/<id>`: the image, only with the cookie of the page.
 - `export_html` names the fonts and writes each image as `var(--img-<id>,none)`. The editor adds the bundled fonts and the images to the page as `data:` URLs (`web/js/fonts.js`, `embed`); an AI gets the page without them.
 
-WebSocket `/ws`, JSON messages.
+WebSocket `/ws?p=<project>`, JSON messages. A connection has one project for as long as it lasts; without `p` it is a start screen, which can only ask for `projects` and `agents`.
 
 Web to server:
 - `{"t":"cmd","rid":n,"req":{engine command}}`
+- `{"t":"projects","rid":n,"req":{request about projects}}`
 - `{"t":"agents","rid":n}`
+- `{"t":"talks","rid":n}`: what was said in the drafts of the project, for an editor that comes back: `{"ok":true,"talks":[{"draft","items":[{"run","at","prompt"}|{"run","at","ev"}]}]}`, without the `progress` events
 - `{"t":"agent_run","rid":n,"provider":"claude","model":""?,"prompt":"...","selection":["id"],"draft":"id"?}` (`draft` continues that draft and conversation)
 - `{"t":"agent_warm","rid":n,"provider","model"?,"draft"?}`: the person is about to ask. Starts the CLI if it can stay open; sends nothing to the model, answers `{"ok":true}` at once and never fails
 - `{"t":"agent_stop","rid":n,"run":"id"}`
 
-Server to web:
+Server to web. All but `project` go only to the editors of that project:
+- `{"t":"project","id","project":{...}|null}` to every page, when something that the start screen shows changes (`null` = erased)
 - `{"t":"res","rid":n,"res":{...}}` (`res` always has the engine's `ok`/`error` shape)
-- `{"t":"changed","target":"main"|draftId,"rev":n}` after any change, to every client (the web then asks for `resolve` and `doc`)
+- `{"t":"changed","target":"main"|draftId,"rev":n}` after any change (the web then asks for `resolve` and `doc`)
 - `{"t":"drafts","drafts":[...]}` when the list changes
 - `{"t":"agent","run":"id","draft":"id","ev":{...}}` with `ev` one of `{"k":"start","provider"}`, `{"k":"text","text"}`, `{"k":"tool","name","summary"}`, `{"k":"done"}`, `{"k":"error","message"}`, or `{"k":"progress","phase"}` while the model works: `phase` is `"thinking"`, `"writing"` (a text) or `"tool"`, which adds `name` (the tool whose call is being written), `count` (nodes or tokens written so far) and `last` (name of the last one). A CLI that does not stream sends no progress
 
@@ -130,14 +158,29 @@ While a `create_nodes` or `set_tokens` call is being written, `doc`, `resolve` a
 Response to `agents`: `{"ok":true,"providers":[{"id","name","installed","version","loginHint","models":[...]}]}`.
 Response to `agent_run`: `{"ok":true,"run","draft"}`.
 
+Requests about projects. The ones that return a project return `{"ok":true,"project":{"id","name","created","modified","trashed","imported","thumb","fresh","drafts","working","problem"}}` (`imported`: made of the old single document; `thumb`: key of the saved thumbnail, `fresh` if it is of the current document; `working`: AI runs; `problem`: why it could not be opened, or `""`):
+
+| Request | Response, besides `ok` |
+|---|---|
+| `{"cmd":"list"}` | `projects`, the last changed first, with the trashed ones |
+| `{"cmd":"create","name"}`, `{"cmd":"rename","id","name"}`, `{"cmd":"duplicate","id"}` | `project` |
+| `{"cmd":"trash","id","drafts"?}` | `project`. With open drafts, `drafts_open` unless `drafts` says how many are lost |
+| `{"cmd":"restore","id"}` | `project` |
+| `{"cmd":"erase","id"}` | nothing more. Only from the trash; deletes the files |
+| `{"cmd":"look","id"}` | `nodes`, `tokens`, `res` (resolved), `key`, `screens: [{"id","name","type","group"}]`; screens that share tokens or images have the same `group`. Does not open the project |
+| `{"cmd":"transfer","from","nodes":[ids],"to"?,"name"?,"move"?}` | `project` (the destination: `to`, or a new one called `name`), `nodes` (ids there), `renamed` (tokens), `layers`, `moved` (false if they stayed in the origin) |
+
+Codes of the server: `unknown_project`, `project_trashed`, `project_damaged`, `drafts_open`, `not_saved` (the destination could not be written; nothing was moved), `forbidden`, `unauthorized`, `not_found`, `internal`, `engine_crash`, and the ones of the engine.
+
 ## 5. AI through the user's subscription
 
 The server launches the official CLI, already signed in by the user. It never reads, copies or asks for credentials or tokens.
 For each run it removes API key variables from the child's environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`...) so that the subscription is used.
 
+Runs, conversations and the CLI that is started ahead belong to one project; they go on when the person leaves it. The limit of 4 runs at the same time is for all of them together.
 Each run: new draft, session token, empty temporary folder as cwd, only the bloodfg MCP server, no file or shell tools wherever the CLI allows it.
 A CLI whose adapter has `say` stays open between the requests of a draft (5 minutes idle, 3 waiting at most) and is started ahead with `agent_warm`; its process and session token end together. Stopping, an error, another model or closing the draft end the process; the next request resumes the conversation.
 The request carries the selected nodes, or the ones it names, plus the top-level frames and the tokens (`server/src/context.mjs`). `get_document` without `id` returns an outline above 150 nodes.
-Any other MCP client can connect too: `npm run mcp-config` prints the configuration and creates a draft for it.
+Any other MCP client can connect too: `npm run mcp-config -- "<project name or id>"` prints the configuration and creates a draft for it.
 
 MCP tools: `get_document`, `get_selection`, `create_nodes`, `update_nodes`, `move_node`, `delete_nodes`, `duplicate_node`, `set_tokens`, `inspect_layout` (compact resolved tree plus warnings: overflow, overlaps, empty or cut text, text at an edge, padding eaten, low contrast), `export_html`, `view_design` (PNG of a frame or the page), `list_images` (the person's images, with thumbnails).

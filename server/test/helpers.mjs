@@ -5,6 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
 import { startServer } from '../src/server.mjs';
+import { loadWasmEngine } from '../src/engine.mjs';
+import { Workspace } from '../src/workspace.mjs';
 import { fakeEngine } from './fake-engine.mjs';
 
 export const here = path.dirname(fileURLToPath(import.meta.url));
@@ -57,3 +59,31 @@ export async function client(t, app, project = app.project ?? firstProject(app))
 }
 export const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 export const gone = async (pids, ms = 8000) => { const end = Date.now() + ms; while (pids.some(alive)) { if (Date.now() > end) return false; await new Promise(r => setTimeout(r, 50)); } return true; };
+
+/** The real engine. */
+export const engines = () => loadWasmEngine(path.resolve(here, '../../engine/dist/engine.wasm'));
+/** The projects of a folder without a server, dropped after the test like a process that dies. */
+export function open(t, dataDir, createEngine) {
+  const work = new Workspace({ dataDir, createEngine, adapters: [], send() {}, tell() {}, watching: () => 0, url: () => '', timeoutMs: 1000 });
+  t.after(() => { clearInterval(work.sweeper); for (const p of work.rooms.values()) clearTimeout(p.store.timer); });
+  work.open();
+  return work;
+}
+
+const WRITES = ['mkdirSync', 'openSync', 'writeFileSync', 'fsyncSync', 'renameSync', 'copyFileSync', 'utimesSync', 'rmSync', 'unlinkSync'];
+/**
+ * Runs `f` with a disk that does `n` things and then no more, like a process that is killed: what
+ * the code would do to clean up does not happen either. Returns whether it got that far.
+ */
+export function crashAt(n, f) {
+  const real = Object.fromEntries(WRITES.map(k => [k, fs[k]])), log = console.error;
+  let done = 0, stopped = false;
+  for (const k of WRITES) fs[k] = (...a) => {
+    if (k === 'openSync' && (a[1] ?? 'r') === 'r') return real[k](...a);
+    if (stopped || done++ >= n) { stopped = true; throw Object.assign(new Error('The disk stopped.'), { code: 'STOPPED' }); }
+    return real[k](...a);
+  };
+  console.error = () => {};
+  try { f(); } catch (e) { if (!stopped) throw e; } finally { Object.assign(fs, real); console.error = log; }
+  return stopped;
+}

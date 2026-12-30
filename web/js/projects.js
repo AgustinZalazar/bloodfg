@@ -81,7 +81,7 @@ export async function duplicateProject(id) {
   return r?.project.id;
 }
 const lostDrafts = p => [
-  p.drafts > 0 && `${p.drafts === 1 ? 'Se perderá el borrador que tiene abierto' : `Se perderán los ${p.drafts} borradores que tiene abiertos`}: solo existen mientras el proyecto está abierto.`,
+  p.drafts > 0 && `${p.drafts === 1 ? 'Se perderá el borrador que tiene abierto: solo existe' : `Se perderán los ${p.drafts} borradores que tiene abiertos: solo existen`} mientras el proyecto está abierto.`,
   p.working > 0 && 'La IA que está trabajando en él se detendrá.'];
 export async function trashProject(id) {
   const p = state.projects.get(id);
