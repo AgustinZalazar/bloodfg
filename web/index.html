@@ -5,37 +5,45 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>bloodfg</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+<script src="js/theme.js"></script>
 <link rel="stylesheet" href="style.css">
 <script type="module" src="js/main.js"></script>
 </head>
 <body data-status="connecting">
 <header class="bar">
-  <div class="brand"><span class="pencil" aria-hidden="true"></span><h1>bloodfg</h1><span id="status" role="status">Conectando</span></div>
-  <div class="bar-mid">
-    <div id="tools" role="toolbar" aria-label="Herramientas"></div>
-    <div id="history" role="group" aria-label="Historial"></div>
+  <div class="brand">
+    <span class="mark-two" aria-hidden="true"></span><h1>bloodfg</h1><span id="status" role="status">Conectando</span>
+    <button type="button" class="tool" id="left" aria-label="Panel del agente" aria-pressed="true" title="Mostrar u ocultar el agente"></button>
   </div>
+  <div id="sheets" role="tablist" aria-label="Original y borradores"></div>
   <div class="bar-end">
-    <button type="button" class="tool" id="help" aria-label="Atajos de teclado" title="Atajos (?)"></button>
-    <button type="button" class="tool" id="panels" aria-label="Paneles" aria-pressed="true" title="Mostrar u ocultar los paneles (Ctrl+.)"></button>
+    <div id="history" role="group" aria-label="Historial"></div>
     <button type="button" class="select" id="zoom" aria-haspopup="menu" aria-expanded="false" aria-label="Zoom"><span>100 %</span></button>
+    <div class="cluster">
+      <button type="button" class="tool" id="theme" aria-haspopup="menu" aria-expanded="false" aria-label="Tema" title="Tema claro u oscuro"></button>
+      <button type="button" class="tool" id="help" aria-label="Atajos de teclado" title="Atajos (?)"></button>
+      <button type="button" class="tool" id="panels" aria-label="Paneles" aria-pressed="true" title="Ver solo el lienzo (Ctrl+.)"></button>
+    </div>
     <button type="button" class="quiet" id="export">Exportar</button>
+    <button type="button" class="tool" id="right" aria-label="Panel de capas y propiedades" aria-pressed="true" title="Mostrar u ocultar capas y propiedades"></button>
   </div>
 </header>
 <aside id="agent" aria-label="Agente"></aside>
 <main>
-  <div class="sheet-bar">
-    <div id="sheets" role="tablist" aria-label="Original y borradores"></div>
-    <div id="compare" hidden>
-      <label class="check"><input type="checkbox" id="marks" checked>Marcas</label>
-      <span class="dim">Solo revisión. <kbd>B</kbd> alterna con el original</span>
-    </div>
-  </div>
-  <div id="offline" role="alert" hidden><span>Sin conexión. Puedes mirar, pero no editar. Reconectando…</span><button type="button" class="quiet" id="retry">Reintentar ahora</button></div>
   <div id="stage" role="tabpanel">
     <canvas id="canvas" tabindex="0" role="application" aria-label="Lienzo. Las capas también se pueden recorrer en el panel Capas."></canvas>
+    <div id="tools" role="toolbar" aria-orientation="vertical" aria-label="Herramientas"></div>
+    <div id="offline" role="alert" hidden><span>Sin conexión. Puedes mirar, pero no editar. Reconectando…</span><button type="button" class="small" id="retry">Reintentar ahora</button></div>
     <div id="state" class="state">Abriendo el documento…</div>
-    <div id="toast" class="toast" role="status" hidden></div>
+    <div class="foot">
+      <div id="toast" class="toast" role="status" hidden></div>
+      <div id="compare" hidden>
+        <span class="tag">Borrador, solo lectura</span>
+        <label class="check switch"><input type="checkbox" id="marks" checked>Marcas</label>
+        <button type="button" class="small" id="flip">Ver el original <kbd>B</kbd></button>
+      </div>
+    </div>
   </div>
 </main>
 <aside class="yours" aria-label="Capas y propiedades">

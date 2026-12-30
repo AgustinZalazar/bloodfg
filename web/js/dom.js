@@ -32,7 +32,15 @@ const ICONS = {
   send: 'M8 13.500v-11M3.500 7L8 2.500 12.500 7',
   stop: 'M4 4h8v8H4z',
   help: 'M6 6a2 2 0 1 1 3 1.700c-.7.4-1 .8-1 1.600M8 11.500v.6',
-  panels: 'M1.500 3h13v10h-13zM5.500 3v10M10.500 3v10',
+  panels: 'M6 2.500H2.500V6M10 2.500h3.500V6M6 13.500H2.500V10M10 13.500h3.500V10',
+  several: 'M2.500 2.500h7v7h-7zM12 6v6H6',
+  left: 'M3.500 3h9a1.500 1.500 0 0 1 1.500 1.500v7a1.500 1.500 0 0 1-1.500 1.500h-9a1.500 1.500 0 0 1-1.500-1.500v-7a1.500 1.500 0 0 1 1.500-1.500zM6.300 3v10',
+  right: 'M3.500 3h9a1.500 1.500 0 0 1 1.500 1.500v7a1.500 1.500 0 0 1-1.500 1.500h-9a1.500 1.500 0 0 1-1.500-1.500v-7a1.500 1.500 0 0 1 1.500-1.500zM9.700 3v10',
+  theme: 'M13.300 9.700A5.600 5.600 0 1 1 6.300 2.700a4.600 4.600 0 0 0 7 7z',
+  // Drawn for a row; in a stack the axes are swapped with CSS.
+  'justify-start': 'M2.500 2.500v11M5.500 5v6M8.500 5v6', 'justify-center': 'M8 2v2M8 12v2M5.500 5v6M10.500 5v6', 'justify-end': 'M13.500 2.500v11M10.500 5v6M7.500 5v6', 'justify-between': 'M2.500 2.500v11M13.500 2.500v11M5.500 5v6M10.500 5v6',
+  'align-start': 'M2.500 2.500h11M5.500 5.500v7M10.500 5.500v4', 'align-center': 'M2 8h1.500M12.500 8H14M5.500 3.500v9M10.500 5.500v5', 'align-end': 'M2.500 13.500h11M5.500 3.500v7M10.500 6.500v4',
+  'text-left': 'M2.500 4h11M2.500 8h7M2.500 12h9', 'text-center': 'M2.500 4h11M4.500 8h7M3.500 12h9', 'text-right': 'M2.500 4h11M6.500 8h7M4.500 12h9',
 };
 export function icon(name) {
   const NS = 'http://www.w3.org/2000/svg';
@@ -85,7 +93,7 @@ addEventListener('keydown', e => {
 
 /** Menu of choices. items: {label, hint?, checked?, disabled?, run}. */
 export function menu(anchor, items, opts) {
-  const checks = items.some(i => 'checked' in i);
+  const checks = items.some(i => i.checked !== undefined);
   const node = el('div', { class: 'menu', role: 'menu' }, items.map(i => i === '-' ? el('hr') : el('button', {
     type: 'button', role: checks ? 'menuitemradio' : 'menuitem', tabindex: -1, disabled: i.disabled,
     'aria-checked': checks ? String(!!i.checked) : null,

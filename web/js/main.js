@@ -4,7 +4,7 @@ import { state, on, doc, readOnly, select, selected, apply, history, setTool, se
 import * as C from './canvas.js';
 import { initLayers, rename } from './layers.js';
 import { initProps } from './props.js';
-import { initAgent, focusPrompt } from './agent.js';
+import { initAgent, focusPrompt as writePrompt } from './agent.js';
 import { openExport } from './export.js';
 import { copyNodes, pasteOps, topmost, isAuto, newId, inAuto } from './tree.js';
 import { intersects, union } from './geometry.js';
@@ -40,14 +40,28 @@ zoom.addEventListener('click', () => menu(zoom, [
   '-', { label: 'Acercar', hint: 'Ctrl++', run: () => C.zoomBy(1.25) }, { label: 'Alejar', hint: 'Ctrl+-', run: () => C.zoomBy(0.8) },
 ], { align: 'end' }));
 q('#export').addEventListener('click', openExport);
-q('#panels').append(icon('panels'));
-q('#panels').addEventListener('click', togglePanels);
+for (const id of ['theme', 'panels', 'left', 'right']) q(`#${id}`).append(icon(id));
 q('#help').append(icon('help'));
 q('#help').addEventListener('click', help);
-function togglePanels() {
-  const bare = document.body.classList.toggle('bare');
-  q('#panels').setAttribute('aria-pressed', String(!bare));
+
+// ---------- panels and theme ----------
+const SIDES = ['left', 'right'], shown = { left: true, right: true };
+try { Object.assign(shown, JSON.parse(localStorage.getItem('bloodfg.panels'))); } catch { /* first time */ }
+function showPanels(change = {}) {
+  Object.assign(shown, change);
+  for (const s of SIDES) { document.body.classList.toggle(`no-${s}`, !shown[s]); q(`#${s}`).setAttribute('aria-pressed', String(shown[s])); }
+  q('#panels').setAttribute('aria-pressed', String(shown.left || shown.right));
+  try { localStorage.setItem('bloodfg.panels', JSON.stringify(shown)); } catch { /* private mode */ }
 }
+const togglePanels = () => { const on = !(shown.left || shown.right); showPanels({ left: on, right: on }); };
+for (const s of SIDES) q(`#${s}`).addEventListener('click', () => showPanels({ [s]: !shown[s] }));
+q('#panels').addEventListener('click', togglePanels);
+showPanels();
+const focusPrompt = () => { showPanels({ left: true }); writePrompt(); };
+
+const theme = q('#theme'), themes = window.bloodfgTheme;
+theme.addEventListener('click', () => menu(theme, [['system', 'Como el sistema'], ['light', 'Claro'], ['dark', 'Oscuro']]
+  .map(([id, label]) => ({ label, checked: themes.choice === id, run: () => themes.set(id) })), { align: 'end' }));
 
 // ---------- sheets: main and drafts ----------
 function sheets() {
@@ -58,7 +72,9 @@ function sheets() {
   const focus = document.activeElement?.getAttribute('role') === 'tab';
   q('#sheets').replaceChildren(tab('main', 'Original', 'main', 'El documento'),
     ...state.drafts.map(d => tab(d.id, d.label || d.id, state.talks.get(d.id)?.run ? 'draft running' : 'draft', `Borrador: ${d.label || d.id}`)));
-  if (focus) q('#sheets [aria-selected=true]')?.focus();
+  const now = q('#sheets [aria-selected=true]');
+  if (focus) now?.focus();
+  now?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   q('#compare').hidden = !readOnly();
   q('#stage').classList.toggle('draft', readOnly());
   q('#stage').setAttribute('aria-labelledby', `sheet-${state.view}`);
@@ -78,6 +94,7 @@ function compare() {
   const d = state.drafts.find(x => x.id === lastDraft) || state.drafts.at(-1);
   if (d) setView(d.id); else notify('No hay ningún borrador que comparar.');
 }
+q('#flip').addEventListener('click', compare);
 on('view drafts agent-event', () => queueMicrotask(sheets));
 
 // ---------- canvas states ----------
@@ -89,13 +106,14 @@ function overlay() {
   if (state.loadError && !d) {
     return say('No se pudo abrir el documento', 'El servidor respondió con un error.', el('button', { type: 'button', class: 'accept', onclick: S.reload }, 'Volver a intentarlo'));
   }
+  if (!d && state.status !== 'offline') box.classList.add('loading');
   if (!d) return say(state.status === 'offline' ? 'Sin conexión con el servidor' : 'Abriendo el documento…', state.status === 'offline' ? 'Comprueba que bloodfg está en marcha. Se conectará solo.' : '');
   if (!d.nodes.length && state.tool === 'select') {
     box.classList.add('empty');
     if (readOnly()) return say('El borrador está vacío', state.talks.get(state.view)?.run ? 'El agente todavía no ha dibujado nada.' : '');
     return say('Hoja en blanco', 'Dibuja un marco para empezar, o descríbele al agente lo que necesitas.',
-      el('button', { type: 'button', class: 'quiet', onclick: () => pickTool('frame') }, 'Dibujar un marco', el('kbd', {}, 'F')),
-      el('button', { type: 'button', class: 'quiet', onclick: () => { document.body.classList.remove('bare'); focusPrompt(); } }, 'Pedir al agente', el('kbd', {}, 'A')));
+      el('button', { type: 'button', class: 'quiet', onclick: () => pickTool('frame') }, icon('frame'), 'Dibujar un marco', el('kbd', {}, 'F')),
+      el('button', { type: 'button', class: 'quiet', onclick: focusPrompt }, icon('send'), 'Pedir al agente', el('kbd', {}, 'A')));
   }
   box.hidden = true;
 }
@@ -129,21 +147,21 @@ on('toast', ({ text, detail, bad, quiet, action, run }) => {
   toastTimer = setTimeout(() => { box.hidden = true; }, bad ? 9000 : quiet ? 1800 : 5000);
 });
 
+// Combinations separated by "," are drawn as keys; a word in lower case is a gesture.
 const KEYS = [
-  ['V F R O T', 'Herramientas'], ['A', 'Escribir al agente'], ['B', 'Alternar original y borrador'],
-  ['Doble clic, Intro', 'Entrar en un marco o editar un texto'], ['Esc', 'Cancelar, salir del marco, deseleccionar'],
-  ['Ctrl+clic', 'Seleccionar en profundidad'], ['Flechas', 'Mover 1 (con Mayús, 10); en una fila o pila, reordenar'],
-  ['Mayús al arrastrar', 'Mantener eje o proporción'], ['Alt al arrastrar', 'Sin guías; al redimensionar, desde el centro'],
-  ['Ctrl al arrastrar', 'En una fila o pila, meter en el marco bajo el puntero'],
-  ['Ctrl+D', 'Duplicar'], ['Ctrl+C, X, V', 'Copiar, cortar, pegar'], ['Supr', 'Borrar'], ['Ctrl+A', 'Seleccionar todo en el marco'],
-  ['Ctrl+Z, Ctrl+Mayús+Z', 'Deshacer, rehacer'], ['F2', 'Renombrar'], ['Ctrl+Mayús+H', 'Mostrar u ocultar'],
-  ['Espacio o botón central', 'Desplazar la vista'], ['Ctrl+rueda', 'Zoom'], ['Mayús+1, Mayús+2', 'Ver todo, ver la selección'], ['Ctrl+.', 'Ocultar los paneles'],
+  ['Herramientas', [['V', 'Seleccionar'], ['F', 'Marco'], ['R', 'Rectángulo'], ['O', 'Elipse'], ['T', 'Texto'], ['A', 'Escribir al agente'], ['B', 'Alternar original y borrador']]],
+  ['Seleccionar', [['Ctrl+clic', 'Seleccionar en profundidad'], ['Doble clic, Intro', 'Entrar en un marco o editar un texto'], ['Esc', 'Cancelar, salir del marco, deseleccionar'], ['Ctrl+A', 'Seleccionar todo en el marco']]],
+  ['Mover y dibujar', [['Flechas', 'Mover 1 (con Mayús, 10); en una fila o pila, reordenar'], ['Mayús al arrastrar', 'Mantener eje o proporción'], ['Alt al arrastrar', 'Sin guías; al redimensionar, desde el centro'], ['Ctrl al arrastrar', 'En una fila o pila, meter en el marco bajo el puntero']]],
+  ['Editar', [['Ctrl+Z', 'Deshacer'], ['Ctrl+Mayús+Z', 'Rehacer'], ['Ctrl+D', 'Duplicar'], ['Ctrl+C, Ctrl+X, Ctrl+V', 'Copiar, cortar, pegar'], ['Supr', 'Borrar'], ['F2', 'Renombrar'], ['Ctrl+Mayús+H', 'Mostrar u ocultar']]],
+  ['Vista', [['Espacio, Botón central', 'Desplazar la vista'], ['Ctrl+rueda', 'Zoom'], ['Mayús+1', 'Ver todo'], ['Mayús+2', 'Ver la selección'], ['Ctrl+.', 'Ver solo el lienzo'], ['?', 'Esta ayuda']]],
 ];
+const keys = combo => combo.split(', ').flatMap((c, i) => [i > 0 && ', ', ...c.split('+').flatMap((k, j) => [j > 0 && '+', el('kbd', {}, k)])]);
 function help() {
-  const d = el('dialog', { class: 'help', 'aria-labelledby': 'help-title' }, el('header', {}, el('h2', { id: 'help-title' }, 'Atajos')),
-    el('dl', {}, KEYS.map(([k, t]) => [el('dt', {}, k), el('dd', {}, t)])),
-    el('footer', {}, el('button', { type: 'button', class: 'quiet', onclick: () => d.close() }, 'Cerrar')));
+  const d = el('dialog', { class: 'help', 'aria-labelledby': 'help-title' },
+    el('header', {}, el('h2', { id: 'help-title' }, 'Atajos de teclado'), el('button', { type: 'button', class: 'tool', 'aria-label': 'Cerrar', onclick: () => d.close() }, icon('close'))),
+    el('div', { class: 'help-body' }, KEYS.map(([title, list]) => el('section', {}, el('h3', {}, title), el('dl', {}, list.map(([k, t]) => el('div', {}, el('dt', {}, keys(k)), el('dd', {}, t))))))));
   d.addEventListener('close', () => d.remove());
+  d.addEventListener('click', e => { if (e.target === d) d.close(); });
   document.body.append(d);
   d.showModal();
 }
