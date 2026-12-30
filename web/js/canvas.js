@@ -7,6 +7,7 @@ import * as T from './tree.js';
 import { hitTest, hitHandle, inMarquee } from './hit.js';
 import { snapLines, snapRect } from './snap.js';
 import { TYPE } from './dom.js';
+import { stack } from './fonts.js';
 
 let R, canvas, drag = null, space = false, holder;
 const local = e => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
@@ -326,6 +327,9 @@ function placeIn(w) {
   return { parent, index, at };
 }
 
+/** Where something dropped on the canvas goes. */
+export const dropSpot = e => { const w = world(local(e)); return { ...placeIn(w), w }; };
+
 async function create(g) {
   const type = state.tool, { parent, index, at } = placeIn(g.w);
   const drawn = g.rect && (g.rect.w > 2 || g.rect.h > 2) ? g.rect : null;
@@ -362,7 +366,7 @@ export function editText(id) {
   if (readOnly()) return sayReadOnly();
   const n = doc().tree.byId.get(id), r = doc().resById.get(id);
   if (!r) return;
-  openText({ id, x: r.x, y: r.y, w: n.sizeW === 'hug' ? 0 : r.w, minW: r.w, fontSize: n.fontSize, fontWeight: n.fontWeight, lineHeight: n.lineHeight, fill: r.fill || '#111111', textAlign: n.textAlign, text: n.text });
+  openText({ id, x: r.x, y: r.y, w: n.sizeW === 'hug' ? 0 : r.w, minW: r.w, fontSize: n.fontSize, fontWeight: n.fontWeight, font: n.font, lineHeight: n.lineHeight, fill: r.fill || '#111111', textAlign: n.textAlign, text: n.text });
 }
 
 function openText(t) {
@@ -387,11 +391,11 @@ function openText(t) {
 
 function placeEditor() {
   if (!typing) return;
-  const { box, x, y, w, minW = 0, fontSize, fontWeight, lineHeight, fill, textAlign } = typing, z = state.viewport.z;
+  const { box, x, y, w, minW = 0, fontSize, fontWeight, lineHeight, fill, textAlign, font } = typing, z = state.viewport.z;
   const s = G.toScreen(state.viewport, { x, y });
   Object.assign(box.style, {
     left: `${s.x}px`, top: `${s.y}px`, fontSize: `${fontSize * z}px`, fontWeight: fontWeight >= 600 ? 700 : 400,
-    lineHeight: String(lineHeight), color: fill, textAlign, whiteSpace: w ? 'pre-wrap' : 'pre',
+    fontFamily: stack(font), fontVariantLigatures: 'none', lineHeight: String(lineHeight), color: fill, textAlign, whiteSpace: w ? 'pre-wrap' : 'pre',
   });
   box.style.width = w ? `${w * z}px` : '1px';
   if (!w) box.style.width = `${Math.max(box.scrollWidth + 4, minW * z, fontSize * z)}px`;

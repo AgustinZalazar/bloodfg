@@ -10,6 +10,9 @@ import { Store } from './store.mjs';
 import { contentType, resolveStatic } from './static.mjs';
 import { AgentManager } from './agents.mjs';
 import { loadAdapters } from './adapters.mjs';
+import { LivePreview } from './live.mjs';
+import { Assets, MAX_IMAGE, sheet } from './assets.mjs';
+import { DesignRenderer, RenderError } from './render.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MAX_BROWSER = 64 * 1024 * 1024;
@@ -44,6 +47,7 @@ export async function startServer(o = {}) {
     if (!ready) return; // opening the saved document: startServer reports it
     console.error(message);
     sessions.clear();
+    live.forgetAll();
     agents.stopAll('The engine crashed and the draft was lost.');
     broadcast({ t: 'error', error: { code: 'engine_crash', message } });
     broadcast({ t: 'changed', target: 'main', rev: engine.call({ cmd: 'doc' }).rev ?? 0 });
@@ -51,6 +55,9 @@ export async function startServer(o = {}) {
   });
   const store = new Store(dataDir, engine);
   store.open();
+  const assets = new Assets(dataDir);
+  const renderer = new DesignRenderer(webDir, id => assets.read(id));
+  const live = new LivePreview(engine, createEngine, (target, rev) => broadcast({ t: 'changed', target, rev }));
 
   function sendDrafts() {
     const res = engine.call({ cmd: 'draft_list' });
@@ -61,6 +68,7 @@ export async function startServer(o = {}) {
   function closeDraft(draft, why) {
     for (const [token, d] of sessions) if (d === draft) sessions.delete(token);
     agents.forget(draft, why);
+    live.forget(draft);
   }
 
   /** Runs a command and returns its response plus the notices to send after it. @param {any} req */
@@ -76,6 +84,7 @@ export async function startServer(o = {}) {
         case 'apply': {
           const target = req.target ?? 'main';
           if (target === 'main') return main();
+          live.landed(target, req.ops);
           broadcast({ t: 'changed', target, rev: res.rev });
           return sendDrafts(); // its op count changed
         }
@@ -84,12 +93,18 @@ export async function startServer(o = {}) {
         case 'draft_accept': main(); closeDraft(req.id, 'The draft was accepted.'); return sendDrafts();
         case 'draft_discard': closeDraft(req.id, 'The draft was discarded.'); return sendDrafts();
         case 'load':
-          main(); sessions.clear();
+          main(); sessions.clear(); live.forgetAll();
           agents.stopAll('Another document was loaded.');
           return sendDrafts();
       }
     };
     return { res, notify };
+  }
+
+  /** What a person's editor sees of a draft that is being written: see live.mjs. @param {any} req */
+  function watch(req) {
+    const res = req && typeof req === 'object' ? live.answer(req) : null;
+    return res && { res, notify() {} };
   }
 
   // ---- access checks ------------------------------------------------------------------
@@ -114,6 +129,12 @@ export async function startServer(o = {}) {
       const url = (req.url ?? '/').split('?')[0];
       if (req.method === 'POST') return await post(req, url, json);
       if (req.method !== 'GET' && req.method !== 'HEAD') return json(405, fail('bad_request', 'Method not allowed.'));
+      if (url.startsWith('/assets/')) {
+        const image = goodCookie(req) ? assets.read(url.slice(8)) : null;
+        if (!image) return json(404, fail('not_found', 'Not found.'));
+        res.writeHead(200, { 'content-type': image.type, 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'same-origin', 'content-security-policy': "default-src 'none'; sandbox" });
+        return res.end(req.method === 'HEAD' ? undefined : image.body);
+      }
       const file = resolveStatic(webDir, url);
       if (!file) return json(404, fail('not_found', 'Not found.'));
       const body = fs.readFileSync(file);
@@ -150,11 +171,42 @@ export async function startServer(o = {}) {
       if (draft) {
         const field = Object.hasOwn(AGENT_COMMANDS, body?.cmd) ? AGENT_COMMANDS[body.cmd] : null;
         if (!field) return json(403, fail('forbidden', `An agent session may only use: ${Object.keys(AGENT_COMMANDS).join(', ')}.`));
+        const lost = body.cmd === 'apply' && Array.isArray(body.ops) && body.ops.map((/** @type {any} */ op) => op?.node?.image ?? op?.set?.image).find((/** @type {any} */ i) => typeof i === 'string' && i && !assets.has(i));
+        if (lost) return json(200, fail('bad_value', `There is no image "${lost.slice(0, 40)}". Use an id that list_images returns, or "" for none.`));
         if (body[field] !== draft) return json(403, fail('forbidden', `This session may only work on draft "${draft}": set "${field}" to it.`));
       }
       const { res, notify } = run(body);
       json(200, res);
       return notify();
+    }
+    // A picture of the draft for its AI: { id? }. See render.mjs.
+    if (url === '/api/render' && draft) {
+      const { id = '' } = await readJson(req, 10_000) ?? {};
+      const doc = engine.call({ cmd: 'doc', target: draft }), res = engine.call({ cmd: 'resolve', target: draft });
+      if (!doc.ok || !res.ok) return json(200, doc.ok ? res : doc);
+      if (typeof id !== 'string' || (id && !doc.nodes.some((/** @type {any} */ n) => n.id === id))) return json(200, fail('unknown_node', `There is no node "${String(id).slice(0, 80)}". Call get_document to see the ids.`));
+      try {
+        return json(200, { ok: true, images: await renderer.render(doc.nodes, res.nodes, id) });
+      } catch (e) {
+        if (!(e instanceof RenderError)) console.error(e);
+        return json(200, fail('no_picture', e instanceof RenderError ? e.message : 'The picture could not be drawn. Rely on inspect_layout instead.'));
+      }
+    }
+    // The person adds a picture (the body is the file), or an AI asks which ones there are.
+    if (url === '/api/images') {
+      if (!draft) {
+        const name = String(req.headers['x-name'] ?? '');
+        let text = '';
+        try { text = decodeURIComponent(name); } catch { /* no name */ }
+        return json(200, assets.add(await readBody(req, MAX_IMAGE), text));
+      }
+      const images = assets.list().slice(-24);
+      let picture = '';
+      if (images.length) {
+        const { nodes, res } = sheet(images);
+        try { picture = (await renderer.render(nodes, res))[0].png; } catch (e) { if (!(e instanceof RenderError)) console.error(e); }
+      }
+      return json(200, { ok: true, images: images.map(({ id, name, w, h }) => ({ id, name, w, h })), picture });
     }
     // Used by `npm run mcp-config`: a draft and a token for an AI the user connects by hand.
     if (url === '/api/mcp-session' && !draft) {
@@ -193,7 +245,7 @@ export async function startServer(o = {}) {
         const reply = (/** @type {any} */ res) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ t: 'res', rid: m?.rid ?? null, res })); };
         try {
           switch (m?.t) {
-            case 'cmd': { const { res, notify } = run(m.req); reply(res); return notify(); }
+            case 'cmd': { const { res, notify } = watch(m.req) ?? run(m.req); reply(res); return notify(); }
             case 'agents': return reply({ ok: true, providers: await agents.providers() });
             case 'agent_run': { const { res, begin } = await agents.run(m); reply(res); return begin?.(); }
             case 'agent_stop': return reply(agents.stop(m.run));
@@ -217,6 +269,9 @@ export async function startServer(o = {}) {
     hasDraft: id => engine.call({ cmd: 'draft_list' }).drafts?.some((/** @type {any} */ d) => d.id === id) ?? false,
     newDraft: label => { const { res, notify } = run({ cmd: 'draft_new', id: newDraftId(), label }); notify(); return res; },
     emit: (run, draft, ev) => broadcast({ t: 'agent', run, draft, ev }),
+    imageCount: () => assets.list().length,
+    isEmpty: draft => engine.call({ cmd: 'doc', target: draft }).nodes?.length === 0,
+    live,
   });
 
   await new Promise((resolve, reject) => {
@@ -236,6 +291,7 @@ export async function startServer(o = {}) {
       closed = true;
       agents.close();
       store.flush();
+      await renderer.close();
       for (const c of wss.clients) c.terminate();
       server.closeAllConnections();
       await new Promise(r => server.close(r));
@@ -250,7 +306,7 @@ function same(a, b) {
 }
 
 /** @param {http.IncomingMessage} req @param {number} max */
-async function readJson(req, max) {
+async function readBody(req, max) {
   const chunks = [];
   let size = 0;
   for await (const c of req) {
@@ -258,5 +314,11 @@ async function readJson(req, max) {
     if (size > max) throw Object.assign(new Error(`The request is larger than ${max} bytes.`), { status: 413 });
     chunks.push(c);
   }
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw Object.assign(new Error('The body is not valid JSON.'), { status: 400 }); }
+  return Buffer.concat(chunks);
+}
+
+/** @param {http.IncomingMessage} req @param {number} max */
+async function readJson(req, max) {
+  const body = await readBody(req, max);
+  try { return JSON.parse(body.toString('utf8')); } catch { throw Object.assign(new Error('The body is not valid JSON.'), { status: 400 }); }
 }

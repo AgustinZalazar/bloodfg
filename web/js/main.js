@@ -6,6 +6,7 @@ import { initLayers, rename } from './layers.js';
 import { initProps } from './props.js';
 import { initAgent, focusPrompt as writePrompt } from './agent.js';
 import { openExport } from './export.js';
+import { initImages } from './images.js';
 import { copyNodes, pasteOps, topmost, isAuto, newId, inAuto } from './tree.js';
 import { intersects, union } from './geometry.js';
 import { el, icon, menu, closePopover, popoverOpen } from './dom.js';
@@ -263,6 +264,7 @@ addEventListener('paste', async e => {
 
 // ---------- go ----------
 C.initCanvas(q('#stage'));
+initImages(q('#stage'), { spot: C.dropSpot, middle: C.center });
 initLayers(q('#layers'));
 initProps(q('#props'));
 initAgent(q('#agent'));

@@ -8,6 +8,8 @@ import { alive, client, gone, here, serve, tmp } from './helpers.mjs';
 import { childEnv, findCommand } from '../src/proc.mjs';
 import { loadAdapters } from '../src/adapters.mjs';
 import { shortName, summarize } from '../src/summary.mjs';
+import { ListReader, LivePreview } from '../src/live.mjs';
+import { EngineHost, loadWasmEngine } from '../src/engine.mjs';
 
 // "fakeai" is installed like npm does on Windows: a .cmd shim that must never be executed.
 const bin = tmp(), signedOut = path.join(bin, 'signed-out');
@@ -25,7 +27,7 @@ export const adapter = {
   id: 'fake', name: 'Fake AI', bin: 'fakeai', loginHint: 'fakeai login', models: ['m1'], tested: true,
   checkLogin: async exec => (await exec(['login-status', signedOut])).code ? 'Fake AI is signed out.' : '',
   command: ({ model, resume, mcp, file }) => ({ args: ['--mcp', file('mcp.json', JSON.stringify({ mcpServers: { bloodfg: mcp } })), ...(model ? ['--model', model] : []), ...(resume ? ['--resume', resume] : [])] }),
-  parse: m => ({ session: [{ session: m.id }], text: [{ text: m.text }], tool: [{ tool: m.tool, input: m.input }], done: [{ done: true }] })[m.kind] ?? [],
+  parse: m => ({ session: [{ session: m.id }], text: [{ text: m.text }], tool: [{ tool: m.tool, input: m.input }], done: [{ done: true }], phase: [{ phase: m.phase }], writing: [{ writing: m.tool }], json: [{ json: m.json }], written: [{ written: true }] })[m.kind] ?? [],
 };
 const setup = async (t, o) => { const app = await serve(t, { adapters: [adapter], ...o }); return { app, c: await client(t, app) }; };
 const run = (c, prompt, more) => c.send({ t: 'agent_run', provider: 'fake', prompt, ...more });
@@ -44,6 +46,57 @@ test('a run draws in its own draft through MCP, and the draft can be accepted', 
   assert.equal((await c.cmd({ cmd: 'draft_accept', id: r.draft })).ok, true);
   assert.equal((await c.cmd({ cmd: 'doc' })).nodes[0].name, 'From fake AI');
   assert.ok(app.url);
+});
+
+for (const [prompt, final] of [['stream', 3], ['stream invalid', 0]]) test(`nodes show while the call is being written: ${prompt}`, async t => {
+  const { app, c } = await setup(t, { createEngine: undefined });
+  const r = await run(c, prompt);
+  const first = await c.until(m => m.t === 'changed' && m.target === r.draft);
+  const look = async cmd => c.cmd(cmd === 'draft_diff' ? { cmd, id: r.draft } : { cmd, target: r.draft });
+  const early = await look('doc');
+  assert.ok(early.nodes.length >= 1 && early.rev >= first.rev && early.rev > 0 && early.rev < 1, JSON.stringify([early.rev, first.rev]));
+  assert.equal(early.nodes[0].name, 'Panel "}]{"');
+  await c.until(m => m.ev?.k === 'progress' && m.ev.count === 4);
+  const [full, res, diff] = await Promise.all([look('doc'), look('resolve'), look('draft_diff')]);
+  assert.deepEqual(full.nodes.map(n => n.name), ['Panel "}]{"', 'T\\', 'Last']); assert.equal(full.nodes[1].text, '[{"x"}]');
+  assert.equal(res.nodes.length, 3); assert.deepEqual(diff.added, full.nodes.map(n => n.id));
+  assert.ok(full.rev > early.rev && full.rev < 1);
+  await c.ended(r.run);
+  const revs = c.seen.filter(m => m.t === 'changed' && m.target === r.draft).map(m => m.rev), end = await look('doc');
+  assert.deepEqual(revs, [...revs].sort((a, b) => a - b), 'the editor always sees a newer revision');
+  assert.equal(end.nodes.length, final); assert.equal(end.rev, revs.at(-1));
+  assert.ok(!end.nodes.some(n => n.id.startsWith('live_')));
+  assert.deepEqual((await c.cmd({ cmd: 'doc' })).nodes, []);
+  const progress = c.seen.filter(m => m.ev?.k === 'progress').map(m => m.ev);
+  assert.deepEqual(progress[0], { k: 'progress', phase: 'thinking' }); assert.deepEqual(progress[1], { k: 'progress', phase: 'tool', name: 'create_nodes', count: 0, last: '' });
+  assert.equal(progress.at(-1).last, 'Last'); assert.ok(app.url);
+});
+
+test('a preview survives calls that land before, between or after their pieces', async () => {
+  const create = await loadWasmEngine(path.resolve(here, '../../engine/dist/engine.wasm')), engine = new EngineHost(create), seen = [];
+  const live = new LivePreview(engine, create, (_, rev) => seen.push(rev));
+  engine.call({ cmd: 'draft_new', id: 'd' }); live.begin('d');
+  const node = (id, parent = '') => ({ op: 'create', node: { id, type: 'frame', parent } });
+  const names = () => live.answer({ cmd: 'doc', target: 'd' }).nodes.map(n => n.id).join();
+  const land = ops => { assert.ok(engine.call({ cmd: 'apply', target: 'd', ops }).ok); live.landed('d', ops); };
+  land([node('a')]); live.add('d', '1', [node('a')]); assert.equal(names(), 'a');
+  live.add('d', '2', [node('b', 'a')]); live.add('d', '3', [node('c', 'b')]); assert.equal(names(), 'a,b,c');
+  land([node('b', 'a'), node('b2', 'a')]); assert.equal(names(), 'a,b,c,b2');
+  live.add('d', '2', [node('b2', 'a')]); live.add('d', '3', [node('e', 'b2')]); assert.equal(names(), 'a,b,c,b2,e');
+  live.clear('d'); assert.equal(names(), 'a,b,b2');
+  assert.deepEqual(seen, [...seen].sort((a, b) => a - b)); assert.equal(live.answer({ cmd: 'doc', target: 'main' }), null);
+  live.add('d', '4', Array.from({ length: 3000 }, () => node())); assert.equal(names(), 'a,b,b2', 'there is a limit');
+  for (const bad of [null, 5, { op: 'create' }, { op: 'create', node: { type: 'zzz' } }]) live.add('d', '5', [bad ?? { op: 'create', node: null }]);
+  assert.equal(names(), 'a,b,b2');
+});
+
+test('the list reader finds the elements in any split', () => {
+  const nodes = [{ a: '}"]\\' }, { b: [{ c: 1 }], d: '\u00e1' }, {}], json = JSON.stringify({ other: [{ no: 1 }], x: { nodes: [{ no: 2 }] }, nodes, after: [{ no: 3 }] });
+  for (const size of [1, 2, 5, json.length]) {
+    const r = new ListReader('nodes'), got = [];
+    for (let i = 0; i < json.length; i += size) got.push(...r.push(json.slice(i, i + size)));
+    assert.deepEqual(got, nodes);
+  }
 });
 
 test('clean environment, prompt by stdin, empty folder, and resume on the same draft', async t => {
@@ -130,6 +183,9 @@ test('the real adapters: arguments and output lines', async () => {
   const tool = { tool: 'create_nodes', input: { nodes: [{ name: 'A' }] } };
   assert.deepEqual(parse('claude', { type: 'system', subtype: 'init', session_id: 's' }, { type: 'assistant', message: { content: [{ type: 'text', text: 'hi' }, { type: 'tool_use', name: 'mcp__bloodfg__create_nodes', input: tool.input }] } }, { type: 'result', subtype: 'success', is_error: false, session_id: 's' }),
     [{ session: 's' }, { text: 'hi' }, { ...tool, tool: 'mcp__bloodfg__create_nodes' }, { session: 's' }, { done: true }]);
+  const piece = event => ({ type: 'stream_event', event });
+  assert.deepEqual(parse('claude', piece({ type: 'message_start' }), piece({ type: 'content_block_start', content_block: { type: 'tool_use', name: 'x' } }), piece({ type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: '{"' } }), piece({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'a' } }), piece({ type: 'content_block_stop' }), piece(undefined)),
+    [{ phase: 'thinking' }, { writing: 'x' }, { json: '{"' }, { written: true }]);
   assert.equal(parse('claude', { type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login', session_id: 's' })[1].error, 'Not logged in · Please run /login');
   assert.deepEqual(parse('codex', { type: 'thread.started', thread_id: 's' }, { type: 'item.started', item: { type: 'mcp_tool_call', tool: 'create_nodes', arguments: tool.input } }, { type: 'item.completed', item: { type: 'agent_message', text: 'hi' } }, { type: 'turn.completed' }), [{ session: 's' }, tool, { text: 'hi' }, { done: true }]);
   assert.deepEqual(parse('gemini', { type: 'init', session_id: 's' }, { type: 'tool_use', tool_name: 'mcp_bloodfg_create_nodes', parameters: tool.input }, { type: 'message', role: 'assistant', content: 'hi' }, { type: 'result', status: 'success' }), [{ session: 's' }, { ...tool, tool: 'mcp_bloodfg_create_nodes' }, { text: 'hi' }, { done: true }]);

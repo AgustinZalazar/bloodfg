@@ -9,10 +9,12 @@ import { fail } from './engine.mjs';
 import { closeGuard, execShort, findCommand, guardRun, killTree, start } from './proc.mjs';
 import { DESIGN_GUIDE } from './design-guide.mjs';
 import { shortName, summarize } from './summary.mjs';
+import { readerFor } from './live.mjs';
 
 const MCP_SCRIPT = fileURLToPath(new URL('./mcp-stdio.mjs', import.meta.url));
 const MAX_PROMPT = 50_000;
 const MAX_RUNS = 4;
+const PROGRESS_MS = 250;
 
 /**
  * @typedef {import('./adapters.mjs').Adapter} Adapter
@@ -31,6 +33,9 @@ export class AgentManager {
    * @param {(draft: string) => boolean} o.hasDraft
    * @param {(label: string) => any} o.newDraft
    * @param {(run: string, draft: string, ev: any) => void} o.emit
+   * @param {(draft: string) => boolean} o.isEmpty
+   * @param {() => number} [o.imageCount] pictures that the person added
+   * @param {import('./live.mjs').LivePreview} o.live
    */
   constructor(o) {
     this.o = o;
@@ -132,6 +137,8 @@ export class AgentManager {
       if (ended) return;
       ended = true;
       clearTimeout(timer);
+      progress.stop();
+      this.o.live.clear(draft);
       this.o.closeSession(token);
       this.runs.delete(id);
       if (child) killTree(child);
@@ -139,6 +146,7 @@ export class AgentManager {
       if (!this.conversations.has(draft)) remove(c.dir);
       this.o.emit(id, draft, ev);
     };
+    const progress = this.progress(id, draft);
     const stop = (/** @type {string} */ why) => finish({ k: 'error', message: why });
     this.runs.set(id, { id, draft, stop });
 
@@ -165,6 +173,7 @@ export class AgentManager {
         try { events = a.parse(JSON.parse(line)); } catch { return; } // not every line is JSON
         for (const e of events) {
           if ('session' in e) { if (e.session) c.session = String(e.session); }
+          else if ('phase' in e || 'writing' in e || 'json' in e || 'written' in e) progress.on(e);
           else if ('text' in e) this.o.emit(id, draft, { k: 'text', text: e.text });
           else if ('tool' in e) this.o.emit(id, draft, { k: 'tool', name: shortName(e.tool), summary: summarize(e.tool, e.input) });
           else if ('done' in e) outcome.done = true;
@@ -179,10 +188,66 @@ export class AgentManager {
         stop(a.isLoginError?.(why, code) ? loginMessage(`${a.name} is signed out.`, a) : `${a.name}: ${why}`);
       });
       const picked = selection.length ? `\n\n[The user has ${selection.length} node(s) selected in the editor. Call get_selection to see them; "this" or "these" means the selection.]` : '';
-      proc.stdin.end(prompt + picked);
+      const blank = this.o.isEmpty(draft) ? '\n\n[The document is empty: there is nothing to read, so start drawing without calling get_document.]' : '';
+      const count = this.o.imageCount?.() ?? 0;
+      const images = count ? `\n\n[The person added ${count} image(s) that you can use: call list_images to see them if the design has a place for them.]` : '';
+      proc.stdin.end(prompt + picked + blank + images);
     } catch (e) {
       stop(`Could not start ${a.name}: ${/** @type {Error} */ (e).message}`);
     }
+  }
+
+  /**
+   * Tells the editor what the model is doing between two tool calls, and shows the nodes it has
+   * already written. @param {string} id @param {string} draft
+   */
+  progress(id, draft) {
+    let calls = 0, name = '', count = 0, last = '', sent = 0;
+    /** @type {ReturnType<typeof readerFor>} */
+    let reader = null;
+    /** @type {NodeJS.Timeout | undefined} */
+    let timer;
+    /** @type {any[]} */
+    let ready = [];
+    this.o.live.begin(draft);
+    const flush = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      sent = Date.now();
+      this.o.live.add(draft, `${id}/${calls}`, ready);
+      ready = [];
+      this.o.emit(id, draft, { k: 'progress', phase: 'tool', name, count, last });
+    };
+    return {
+      stop: () => { clearTimeout(timer); ready = []; },
+      /** @param {any} e */
+      on: e => {
+        if ('json' in e) {
+          let items;
+          try { items = reader?.push(e.json) ?? []; } catch { reader = null; return; } // not worth more than the preview
+          if (!items.length) return;
+          for (const { item, op } of items) {
+            ready.push(op);
+            count++;
+            if (typeof item?.name === 'string') last = item.name.slice(0, 80);
+          }
+          timer ??= setTimeout(flush, Math.max(0, sent + PROGRESS_MS - Date.now()));
+          return;
+        }
+        if (timer) flush();
+        if ('written' in e) return;
+        if ('writing' in e) {
+          calls++;
+          name = shortName(e.writing); count = 0; last = '';
+          reader = readerFor(name);
+          return this.o.emit(id, draft, { k: 'progress', phase: 'tool', name, count, last });
+        }
+        // A new turn: every call of the one before has been answered.
+        if (e.phase === 'thinking') this.o.live.clear(draft);
+        reader = null;
+        this.o.emit(id, draft, { k: 'progress', phase: e.phase });
+      },
+    };
   }
 
   /** @param {unknown} id */

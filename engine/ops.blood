@@ -173,9 +173,21 @@ priv fn check_paint(t: Tree, key: str, p: str) fails { Fault } {
 priv fn check_node(t: Tree, n: Node, parent: u32, set_w: bool, set_h: bool) fails { Fault } {
     check_paint(t, "fill", n.fill)?
     check_paint(t, "stroke", n.stroke)?
+    if n.image != "" && (n.kind == Kind.Text || n.kind == Kind.Icon) {
+        fail fault("bad_value", "`image` is for frames, rects and ellipses; this node is of type ${n.kind.text()}")
+    }
+    if n.gradient != "" || n.shadow != "" {
+        for p in n.paints() { check_paint(t, "gradient or shadow", p)? }
+        if n.kind == Kind.Text || n.kind == Kind.Icon {
+            fail fault("bad_value", "`gradient` and `shadow` are for frames, rects and ellipses; this node is of type ${n.kind.text()}")
+        }
+    }
     if n.layout != Layout.None && n.kind != Kind.Frame {
         fail fault("bad_value", "`layout` is only for frames; this node is a ${n.kind.text()}")
     }
+    if n.kind == Kind.Icon && n.icon == "" { fail fault("bad_value", "an icon needs `icon`, its name in the set: {\"type\":\"icon\",\"icon\":\"search\"}") }
+    if n.kind != Kind.Text && n.font != "" { fail fault("bad_value", "`font` is only for texts, and it is not inherited: set it on each text node") }
+    if n.kind != Kind.Icon && n.icon != "" { fail fault("bad_value", "`icon` is only for nodes of type icon; this one is a ${n.kind.text()}. Put an icon node inside a frame") }
     if set_w { check_size(t, n, parent, "sizeW", n.size_w)? }
     if set_h { check_size(t, n, parent, "sizeH", n.size_h)? }
 }
@@ -196,7 +208,8 @@ priv fn create(mut t: Tree, mut job: Job, j: std.json.DocNode, at: u64, strict: 
         "rect" => Kind.Rect
         "ellipse" => Kind.Ellipse
         "text" => Kind.Text
-        _ => fail fault("bad_value", "`type` must be one of: frame, rect, ellipse, text")
+        "icon" => Kind.Icon
+        _ => fail fault("bad_value", "`type` must be one of: frame, rect, ellipse, text, icon")
     }
     let id: str = ""
     if j.get("id") is .Some(v) { id = get_id("id", v)? }
@@ -334,8 +347,8 @@ priv fn token_delete(mut t: Tree, mut job: Job, op: std.json.DocNode) -> str fai
     let used = "$$$name"
     for w in t.walk(NONE) {
         let n: view Node = t.slots[w.slot.to_u64()].node
-        if n.fill == used || n.stroke == used {
-            fail fault("bad_value", "the token \"$name\" is in use by \"${n.id}\"; change its fill or stroke first")
+        if n.paints().contains(used) {
+            fail fault("bad_value", "the token \"$name\" is in use by \"${n.id}\"; change its colors first")
         }
     }
     job.exec(mut t, .SetToken { name: move name, value: .None })

@@ -1,0 +1,209 @@
+// Gradients and shadows. A node stores them as short texts, checked and tidied on input:
+//   gradient  "135 $primary #0ea5e9"  or  "180 #ffffff@0 #000000@60"     angle, then colors
+//   shadow    "0 8 24 0 #0000001f, 0 1 2 0 $shade"                       x y blur spread color
+// Angles are the ones of CSS: 0 upwards, 90 to the right, 180 downwards.
+namespace bloodfg
+
+const MAX_STOPS: u64 = 6
+const MAX_SHADOWS: u64 = 4
+const MAX_SHADOW_PX: f64 = 1000.0
+
+pub struct Stop { pub color: str, pub at: f64 }
+pub struct Gradient { pub angle: f64, pub stops: Vec<Stop> }
+pub struct Shadow { pub x: f64, pub y: f64, pub blur: f64, pub spread: f64, pub color: str }
+
+priv fn bad_gradient(why: str) -> Fault {
+    fault("bad_value", "`gradient`: $why. Write an angle and 2 to $MAX_STOPS colors, like \"135 #4f46e5 #0ea5e9\", \"180 $$a $$b@40 $$c\" (@ = position in %), or \"\" for none")
+}
+
+priv fn bad_shadow(why: str) -> Fault {
+    fault("bad_value", "`shadow`: $why. Write x y blur spread color, like \"0 8 24 0 #0000001f\", up to $MAX_SHADOWS separated by commas, or \"\" for none")
+}
+
+priv fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in s.split(" ") { if w != "" { out.push(w.clone()) } }
+    out
+}
+
+/// A plain decimal number. Everything else (`1e5`, `nan`, `+1`) is refused.
+priv fn decimal(s: str) -> Option<f64> {
+    let b: [u8] = s
+    if b.len() == 0 || b.len() > 16 { return .None }
+    let digits: u64 = 0
+    let dots: u64 = 0
+    for i in 0..b.len() {
+        let c = b[i]
+        if c >= '0' && c <= '9' { digits += 1 }
+        else if c == '.' { dots += 1 }
+        else if !(c == '-' && i == 0) { return .None }
+    }
+    if digits == 0 || dots > 1 || b[b.len() - 1] == '.' { return .None }
+    let text: str = if b[0] == '.' { "0$s" } else { s.clone() }
+    try {
+        let x = std.num.parse_f64(text)?
+        .Some(if x == 0.0 { 0.0 } else { x })
+    } catch { _ => .None }
+}
+
+priv fn is_paint(s: str) -> bool {
+    if s.starts_with("$$") { valid_name(s[1..], 64) } else { valid_hex(s) }
+}
+
+pub fn read_gradient(s: str) -> Gradient fails { Fault } {
+    let w = words(s)
+    if w.len() < 3 || w.len() > MAX_STOPS + 1 { fail bad_gradient("it has ${w.len()} parts") }
+    let .Some(angle) = decimal(w[0]) else { fail bad_gradient("\"${cut(w[0])}\" is not an angle") }
+    if angle.abs() > 360.0 { fail bad_gradient("the angle goes from -360 to 360") }
+    let count = w.len() - 1
+    let stops: Vec<Stop> = []
+    let last = 0.0
+    for i in 0..count {
+        let part: str = w[i + 1].clone()
+        let at = 100.0 * i.to_f64() / (count - 1).to_f64()
+        let cut_at = part.find("@") ?? std.u64.MAX
+        if cut_at != std.u64.MAX {
+            at = decimal(part[cut_at + 1..]) ?? -1.0
+            if !(at >= 0.0 && at <= 100.0) { fail bad_gradient("a position goes from 0 to 100") }
+            part = part[0..cut_at].clone()
+        }
+        if !is_paint(part) { fail bad_gradient("\"${cut(part)}\" is not a color") }
+        // Never backwards, like CSS.
+        at = std.f64.max(at, last)
+        last = at
+        stops.push(Stop { color: move part, at: at })
+    }
+    Gradient { angle: angle, stops: move stops }
+}
+
+pub fn read_shadows(s: str) -> Vec<Shadow> fails { Fault } {
+    let out: Vec<Shadow> = []
+    let parts = s.split(",")
+    if parts.len() > MAX_SHADOWS { fail bad_shadow("it has ${parts.len()} shadows") }
+    for one in parts {
+        let w = words(one)
+        if w.len() != 5 && w.len() != 4 { fail bad_shadow("\"${cut(one)}\" has ${w.len()} parts instead of 5") }
+        let v: Vec<f64> = []
+        for i in 0..w.len() - 1 {
+            let x = decimal(w[i]) ?? std.f64.INFINITY
+            if !(x.abs() <= MAX_SHADOW_PX) { fail bad_shadow("\"${cut(w[i])}\" is not a number from -1000 to 1000") }
+            v.push(x)
+        }
+        if v[2] < 0.0 { fail bad_shadow("the blur cannot be negative") }
+        let color = w[w.len() - 1].clone()
+        if !is_paint(color) { fail bad_shadow("\"${cut(color)}\" is not a color") }
+        out.push(Shadow { x: v[0], y: v[1], blur: v[2], spread: if v.len() == 4 { v[3] } else { 0.0 }, color: move color })
+    }
+    out
+}
+
+/// The text that is stored: one space between parts, every number in its short form.
+pub fn tidy_gradient(s: str) -> str fails { Fault } {
+    if s.trim() == "" { return "" }
+    let _ = read_gradient(s)?
+    let w = words(s)
+    let out: str = num(decimal(w[0]) ?? 0.0)
+    for i in 1..w.len() {
+        out.push(" ")
+        let at = w[i].find("@") ?? std.u64.MAX
+        if at == std.u64.MAX { out.push(w[i]) }
+        else {
+            out.push(w[i][0..at])
+            out.push("@")
+            out.push(num(decimal(w[i][at + 1..]) ?? 0.0))
+        }
+    }
+    out
+}
+
+pub fn tidy_shadow(s: str) -> str fails { Fault } {
+    if s.trim() == "" { return "" }
+    let out: str = ""
+    for h in read_shadows(s)? {
+        if out != "" { out.push(", ") }
+        out.push("${num(h.x)} ${num(h.y)} ${num(h.blur)} ${num(h.spread)} ${h.color}")
+    }
+    out
+}
+
+/// Every color of a node, with tokens as they are written.
+pub fn Node.paints(n: Node) -> Vec<str> {
+    let out: Vec<str> = [n.fill.clone(), n.stroke.clone()]
+    if n.gradient != "" {
+        try { for s in read_gradient(n.gradient)?.stops { out.push(s.color.clone()) } } catch { Fault { .. } => {} }
+    }
+    if n.shadow != "" {
+        try { for s in read_shadows(n.shadow)? { out.push(s.color.clone()) } } catch { Fault { .. } => {} }
+    }
+    out
+}
+
+/// `gradient`, `shadow` and `image` of a resolved node, with tokens replaced. Left out when there is none.
+pub fn put_effects(t: Tree, n: Node, mut o: std.bytes.Bytes) {
+    if n.image != "" {
+        put_str(mut o, "image", n.image)
+        put_str(mut o, "fit", n.fit())
+    }
+    if n.gradient != "" {
+        try {
+            let g = read_gradient(n.gradient)?
+            put_key(mut o, "gradient")
+            o.push_byte('{')
+            put_f64(mut o, "angle", g.angle)
+            put_key(mut o, "stops")
+            o.push_byte('[')
+            for s in g.stops {
+                put_sep(mut o)
+                o.push_byte('[')
+                std.json.push_str(mut o, t.paint(s.color))
+                o.push_byte(',')
+                put_num(mut o, s.at / 100.0)
+                o.push_byte(']')
+            }
+            o.push_str("]}")
+        } catch { Fault { .. } => {} }
+    }
+    if n.shadow != "" {
+        try {
+            let list = read_shadows(n.shadow)?
+            put_key(mut o, "shadow")
+            o.push_byte('[')
+            for h in list {
+                put_sep(mut o)
+                o.push_byte('[')
+                for v in [h.x, h.y, h.blur, h.spread] {
+                    put_num(mut o, v)
+                    o.push_byte(',')
+                }
+                std.json.push_str(mut o, t.paint(h.color))
+                o.push_byte(']')
+            }
+            o.push_byte(']')
+        } catch { Fault { .. } => {} }
+    }
+}
+
+/// CSS `linear-gradient(...)`, or `""`.
+pub fn gradient_css(n: Node) -> str {
+    if n.gradient == "" { return "" }
+    try {
+        let g = read_gradient(n.gradient)?
+        let out: str = "linear-gradient(${num(g.angle)}deg"
+        for s in g.stops { out.push(",${color(s.color)} ${num(s.at)}%") }
+        out.push(")")
+        out
+    } catch { Fault { .. } => "" }
+}
+
+/// The list for CSS `box-shadow`, or `""`.
+pub fn shadow_css(n: Node) -> str {
+    if n.shadow == "" { return "" }
+    try {
+        let out: str = ""
+        for h in read_shadows(n.shadow)? {
+            if out != "" { out.push(",") }
+            out.push("${num(h.x)}px ${num(h.y)}px ${num(h.blur)}px ${num(h.spread)}px ${color(h.color)}")
+        }
+        out
+    } catch { Fault { .. } => "" }
+}

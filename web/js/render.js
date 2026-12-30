@@ -2,9 +2,11 @@
 import { state, doc, readOnly } from './store.js';
 import { rectToScreen, rulerStep, union, HANDLES } from './geometry.js';
 import { topmost } from './tree.js';
+import { drawIcon, drawShadows, linear, reach } from './paint.js';
+import { load, stack } from './fonts.js';
+import { drawImage, loadImage } from './images.js';
 
 export const RULER = 20;
-const FONT = 'Arial, Helvetica, sans-serif';
 
 export class Renderer {
   constructor(canvas) {
@@ -70,14 +72,18 @@ export class Renderer {
     return c;
   }
 
+  /** Waits for the fonts and images of a document; the editor does not, it paints again when they come. */
+  ready(d) { return Promise.all([...[...new Set(d.res.map(n => n.font))].map(load), ...d.res.filter(n => n.image).map(n => loadImage(n.image))]); }
+
   nodes(d, view) {
     const { ctx } = this, z = state.viewport.z, memo = new Map();
     let active = NONE, font = '';
-    ctx.fontKerning = 'none';
+    // One glyph after another, as the engine measures: no kerning and no ligatures.
+    ctx.fontKerning = 'none'; ctx.textRendering = 'optimizeSpeed';
     ctx.textBaseline = 'alphabetic';
     for (const n of d.res) {
-      const p = state.preview.get(n.id), r = this.rect(n);
-      if (r.x > view.x + view.w || r.y > view.y + view.h || r.x + r.w < view.x || r.y + r.h < view.y) {
+      const p = state.preview.get(n.id), r = this.rect(n), far = reach(n);
+      if (r.x - far > view.x + view.w || r.y - far > view.y + view.h || r.x + r.w + far < view.x || r.y + r.h + far < view.y) {
         // Text may overflow its box, so only its lines decide.
         if (!n.lines?.length || r.y + n.lines.at(-1).y - n.y + n.fontSize < view.y || r.y - n.fontSize > view.y + view.h
           || r.x > view.x + view.w || r.x + Math.max(r.w, 4000) < view.x) continue;
@@ -96,8 +102,11 @@ export class Renderer {
       if (n.type === 'text') {
         if (!fill || state.editing === n.id || !n.lines) continue;
         ctx.fillStyle = fill;
-        const f = `${n.fontWeight >= 600 ? 700 : 400} ${n.fontSize}px ${FONT}`;
-        if (f !== font) ctx.font = font = f;
+        const f = `${n.fontWeight >= 600 ? 700 : 400} ${n.fontSize}px ${stack(n.font)}`;
+        if (f !== font) {
+          ctx.font = font = f;
+          if (load(n.font) !== true) load(n.font).then(() => this.paint());
+        }
         const dx = p?.dx || 0, dy = p?.dy || 0, tiny = n.fontSize * z < 2.5;
         if (tiny) ctx.globalAlpha *= 0.4;
         for (const l of n.lines) {
@@ -106,8 +115,14 @@ export class Renderer {
         }
         continue;
       }
-      if (fill) {
-        ctx.fillStyle = fill;
+      if (n.type === 'icon') { drawIcon(ctx, n.icon, r, fill, n.strokeW); continue; }
+      if (n.shadow) drawShadows(ctx, n.shadow, r, n.radius, n.type === 'ellipse');
+      const picture = n.image ? loadImage(n.image) : null;
+      if (picture instanceof Promise) picture.then(() => this.paint());
+      for (const paint of [fill, picture, n.gradient && linear(ctx, n.gradient, r)]) {
+        if (!paint || paint instanceof Promise) continue;
+        if (paint === picture) { drawImage(ctx, picture, r, n.fit, () => (n.type === 'ellipse' ? oval(ctx, r) : shape(ctx, r, n.radius))); continue; }
+        ctx.fillStyle = paint;
         if (n.type === 'ellipse' || n.radius) { ctx.beginPath(); n.type === 'ellipse' ? oval(ctx, r) : shape(ctx, r, n.radius); ctx.fill(); }
         else ctx.fillRect(r.x, r.y, r.w, r.h);
       }

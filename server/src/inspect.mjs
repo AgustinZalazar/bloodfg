@@ -207,23 +207,39 @@ function edgeShows(p, resolved, at) {
     if (!c || a * p.opacity < 0.04) return false;
     return !back || over(parse(c), p.opacity, back).some((v, i) => Math.abs(v - back[i]) > 4);
   };
-  return differs(p.fill) || (p.strokeW > 0 && differs(p.stroke));
+  return !!(p.image || p.gradient || p.shadow) || differs(p.fill) || (p.strokeW > 0 && differs(p.stroke));
 }
 
-/** The color painted at a point by the first `end` nodes, or null if nothing opaque is there. @param {Node[]} resolved @param {number} end @param {number} x @param {number} y @returns {Rgb | null} */
+/** The color painted at a point by the first `end` nodes, or null if nothing opaque is there or it is a picture. @param {Node[]} resolved @param {number} end @param {number} x @param {number} y @returns {Rgb | null} */
 function behind(resolved, end, x, y) {
   /** @type {{ c: number[], k: number }[]} */ const layers = [];
   for (let i = end - 1; i >= 0; i--) {
     const n = resolved[i];
-    if (n.type === 'text' || !n.fill || !paints(n, x, y)) continue;
-    const c = parse(n.fill);
-    layers.push({ c, k: n.opacity });
-    if (c[3] * n.opacity < 0.999) continue;
-    let out = /** @type {Rgb} */ (c.slice(0, 3));
-    for (const l of layers.reverse().slice(1)) out = over(l.c, l.k, out);
-    return out;
+    if (n.type === 'text' || n.type === 'icon' || !(n.fill || n.gradient || n.image) || !paints(n, x, y)) continue;
+    // From the top: the gradient, the picture, the fill.
+    for (const c of [n.gradient && gradientAt(n, x, y), n.image && 'picture', n.fill && parse(n.fill)]) {
+      if (!c) continue;
+      if (c === 'picture') return null;
+      layers.push({ c, k: n.opacity });
+      if (c[3] * n.opacity < 0.999) continue;
+      let out = /** @type {Rgb} */ (c.slice(0, 3));
+      for (const l of layers.reverse().slice(1)) out = over(l.c, l.k, out);
+      return out;
+    }
   }
   return null;
+}
+
+/** The color of a linear gradient at a point, with the angles of CSS. @param {Node} n @param {number} x @param {number} y @returns {number[]} */
+function gradientAt(n, x, y) {
+  const a = n.gradient.angle * Math.PI / 180, dx = Math.sin(a), dy = -Math.cos(a);
+  const length = Math.abs(n.w * dx) + Math.abs(n.h * dy) || 1;
+  const t = ((x - n.x - n.w / 2) * dx + (y - n.y - n.h / 2) * dy) / length + 0.5;
+  const stops = n.gradient.stops, next = stops.findIndex((/** @type {any} */ s) => s[1] >= t);
+  if (next === 0) return parse(stops[0][0]);
+  if (next < 0) return parse(stops.at(-1)[0]);
+  const [c0, t0] = stops[next - 1], [c1, t1] = stops[next], k = (t - t0) / (t1 - t0 || 1), to = parse(c1);
+  return parse(c0).map((v, i) => v + (to[i] - v) * k);
 }
 
 /** @param {Node} n @param {number} x @param {number} y */

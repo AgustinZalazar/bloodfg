@@ -26,6 +26,18 @@ if (prompt.startsWith('hang')) {
   const c = new Client({ name: 'fake', version: '1' });
   await c.connect(new StdioClientTransport(bloodfg));
   const input = { nodes: [{ type: 'frame', name: 'From fake AI' }] };
+  if (prompt.startsWith('stream')) {
+    input.nodes = [
+      { id: 'a', type: 'frame', name: 'Panel "}]{"', layout: 'col', gap: 4 }, { type: 'text', name: 'T\\', parent: 'a', text: '[{"x"}]' },
+      { type: 'rect', name: 'Bad', parent: 'nope' }, { id: 'b', type: 'rect', name: 'Last', parent: 'a' }];
+    say({ kind: 'phase', phase: 'thinking' });
+    say({ kind: 'writing', tool: 'mcp__bloodfg__create_nodes' });
+    const json = JSON.stringify(input);
+    for (let i = 0; i < json.length; i += 7) { say({ kind: 'json', json: json.slice(i, i + 7) }); await new Promise(r => setTimeout(r, 15)); }
+    say({ kind: 'written' });
+    await new Promise(r => setTimeout(r, 600));
+    if (!prompt.includes('invalid')) input.nodes.splice(2, 1);
+  }
   say({ kind: 'tool', tool: 'mcp__bloodfg__create_nodes', input });
   await c.callTool({ name: 'create_nodes', arguments: input });
   await c.close();

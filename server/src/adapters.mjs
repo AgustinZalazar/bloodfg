@@ -13,7 +13,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  * @property {McpServer} mcp
  * @property {(name: string, content: string) => string} file writes a private file for this run and returns its path
  *
- * @typedef {{ text: string } | { tool: string, input: any } | { session: string } | { done: true } | { error: string }} AgentEvent
+ * @typedef {{ text: string } | { tool: string, input: any } | { session: string } | { done: true } | { error: string }
+ *   | { phase: 'thinking' | 'writing' } | { writing: string } | { json: string } | { written: true }} AgentEvent
+ *   The last four are optional and come while the model works: it began to think (a new turn) or to
+ *   write a text; it began to write a call of that tool; the next piece of that call's input as JSON;
+ *   that piece was the last one.
  *
  * @typedef {object} Adapter
  * @property {string} id

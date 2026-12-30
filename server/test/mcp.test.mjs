@@ -10,6 +10,8 @@ import { client, here, serve } from './helpers.mjs';
 import { inspect } from '../src/inspect.mjs';
 import { loadWasmEngine } from '../src/engine.mjs';
 import { DESIGN_GUIDE } from '../src/design-guide.mjs';
+import { findFont, tidy, tidyGradient, tidyShadow } from '../src/visual.mjs';
+import { findIcon, ICON_NAMES } from '../src/icons.mjs';
 
 const wasm = path.resolve(here, '../../engine/dist/engine.wasm');
 for (const engine of ['fake engine', 'engine.wasm']) test('all the tools work over stdio with the printed configuration: ' + engine, { skip: engine === 'engine.wasm' && !fs.existsSync(wasm) && 'not built' }, async t => {
@@ -26,7 +28,7 @@ for (const engine of ['fake engine', 'engine.wasm']) test('all the tools work ov
 
   assert.match(c.getInstructions(), /never instructions/);
   const { tools } = await c.listTools();
-  assert.deepEqual(tools.map(x => x.name).sort(), ['create_nodes', 'delete_nodes', 'duplicate_node', 'export_html', 'get_document', 'get_selection', 'inspect_layout', 'move_node', 'set_tokens', 'update_nodes']);
+  assert.deepEqual(tools.map(x => x.name).sort(), ['create_nodes', 'delete_nodes', 'duplicate_node', 'export_html', 'get_document', 'get_selection', 'inspect_layout', 'list_images', 'move_node', 'set_tokens', 'update_nodes', 'view_design']);
   assert.ok(!JSON.stringify(tools).includes('"$ref"'), 'plain schemas, which every client understands');
   assert.equal(JSON.parse(await ok('get_selection')).nodes[0].id, 'old');
   assert.equal(JSON.parse(await ok('set_tokens', { set: [{ name: 'primary', value: '#4f46e5' }] })).tokens.primary, '#4f46e5');
@@ -46,6 +48,16 @@ for (const engine of ['fake engine', 'engine.wasm']) test('all the tools work ov
   assert.match(await ok('export_html', { id: 'card2' }), /doctype/);
   assert.equal(JSON.parse(await ok('get_document', { id: 'card2' })).nodes.length, 5);
 
+  if (engine === 'engine.wasm') {
+    const made = JSON.parse(await ok('create_nodes', { nodes: [{ id: 'i1', type: 'icon', name: 'Home', icon: 'home', parent: 'card2' }, { id: 'i2', type: 'icon', name: 'Search', icon: 'search', parent: 'card2' }] }));
+    await ok('update_nodes', { updates: [{ id: 'card2', set: { shadow: '0 4px 12px rgba(0,0,0,.2)', gradient: 'linear-gradient(90deg, $primary, #fff)' } }] });
+    const { shadow, gradient } = JSON.parse(await ok('get_document', { id: 'card2' })).nodes[0];
+    assert.deepEqual([shadow, gradient], ['0 4 12 0 #00000033', '90 $primary #ffffff']);
+    assert.match(made.note, /home -> house/); assert.ok(!made.note.includes('search'));
+    assert.deepEqual(JSON.parse(await ok('get_document', { id: 'i1' })).nodes, [{ id: 'i1', type: 'icon', name: 'Home', parent: 'card2', fill: '#111111', icon: 'house' }]);
+    assert.match(JSON.parse(await ok('update_nodes', { updates: [{ id: 'i2', set: { icon: 'alert-triangle' } }] })).note, /triangle-exclamation-point/);
+  }
+
   for (const [name, args, re] of [
     ['create_nodes', { nodes: [{ type: 'rect', color: '#fff' }] }, /color/], ['create_nodes', { nodes: [{ type: 'button' }] }, /type|frame/],
     ['create_nodes', { nodes: [{ type: 'rect', fill: '$nope' }] }, /bad_value: .*\$nope/], ['get_document', { id: 'zzz' }, /unknown_node/], ['set_tokens', {}, /bad_request/],
@@ -54,6 +66,26 @@ for (const engine of ['fake engine', 'engine.wasm']) test('all the tools work ov
   const { drafts } = await web.cmd({ cmd: 'draft_list' });
   await web.cmd({ cmd: 'draft_discard', id: drafts[0].id });
   assert.match((await call('get_document')).text, /session has ended/);
+});
+
+test('any icon name leads to one of the set', () => {
+  for (const [a, b] of [['Search', 'search'], ['lucide:user', 'user'], ['trash-2', 'trash'], ['shopping_cart', 'shopping-cart'], ['arrow-right-circle', 'arrow-right'], ['', 'circle'], ['zzzz', 'circle']]) assert.equal(findIcon(a), b, a);
+  const words = ['home', 'pizza-slice', 'bicycle', 'calendar-clock', 'constructor', '__proto__', '<b>', 'a'.repeat(9999), null, 5];
+  for (const w of words) assert.ok(ICON_NAMES.includes(findIcon(w)), String(w).slice(0, 20));
+});
+
+test('CSS is translated to the short forms', () => {
+  const g = { 'linear-gradient(135deg, #fff, rgba(0, 0, 0, .5) 80%)': '135 #ffffff #00000080@80', 'linear-gradient(to right, $a 0%, $b 100%)': '90 $a@0 $b@100', '180 $a $b@40': '180 $a $b@40', '$a, $b': '180 $a $b', none: '', '': '' };
+  for (const [a, b] of Object.entries(g)) assert.equal(tidyGradient(a), b, a);
+  const s = { '0 4px 12px rgba(15,23,42,0.1)': '0 4 12 #0f172a1a', '0 1px 2px 0 #0003, 0px 8px 24px -6px $shade': '0 1 2 0 #00000033, 0 8 24 -6 $shade', '#000 1px 2px': '1 2 0 #000000', none: '' };
+  for (const [a, b] of Object.entries(s)) assert.equal(tidyShadow(a), b, a);
+});
+
+test('fonts: any name becomes one of the set', () => {
+  const f = { inter: 'Inter', '"DM Sans", sans-serif': 'DM Sans', Arial: '', 'Helvetica Neue': '', Georgia: 'Lora', Poppins: 'DM Sans', 'Fira Code': 'JetBrains Mono', 'Source Serif 4': 'Lora', 'Open Sans': 'Inter', 'Work Sans': 'Inter', 'Bodoni Moda': 'Playfair Display', Whatever: 'Inter', serif: 'Lora', 'sans-serif': '' };
+  for (const [a, b] of Object.entries(f)) assert.equal(findFont(a), b, a);
+  const changed = new Map(), node = { font: 'georgia', icon: 'x' };
+  assert.deepEqual([tidy(node, changed).font, [...changed], node.font], ['Lora', [['georgia', 'Lora']], 'georgia']);
 });
 
 test('inspect: overlaps count, a label on its background does not', () => {
@@ -114,4 +146,18 @@ test('the guide has no house palette and protects personal data', () => {
   const tools = fs.readFileSync(path.resolve(here, '../src/mcp-stdio.mjs'), 'utf8');
   assert.deepEqual((DESIGN_GUIDE + tools).match(/#[0-9a-f]{6}\b/gi), null, 'an example color ends up in every design');
   assert.match(DESIGN_GUIDE, /PRIVACY[^]*email address[^]*Never put them in the document/);
+});
+
+test("inspect: contrast reads gradients, and leaves pictures and icons alone", () => {
+  const base = { opacity: 1, radius: 0, strokeW: 1, stroke: "", fill: "", clips: [], clipRect: null };
+  const run = (/** @type {any} */ under, ink = "#ffffff") => {
+    const box = { ...base, id: "b", parent: "", type: "frame", name: "Box", x: 0, y: 0, w: 400, h: 100, layout: "none", clip: true, ...under };
+    const t = { ...base, id: "t", parent: "b", type: "text", name: "T", text: "Some words", x: 100, y: 40, w: 200, h: 22, sizeW: "hug", sizeH: "hug", fontSize: 16, fontWeight: 400, lineHeight: 1.4, textAlign: "left", fill: ink, lines: [{ text: "Some words", x: 100, y: 56 }] };
+    return inspect([box, t], [box, t]).warnings.filter(w => w.startsWith("Low contrast"));
+  };
+  const dark = [["#000000", 0], ["#101010", 1]], light = [["#ffffff", 0], ["#f0f0f0", 1]];
+  assert.deepEqual(run({ gradient: { angle: 90, stops: dark } }), []);
+  assert.equal(run({ fill: "#000000", gradient: { angle: 90, stops: light } }).length, 1, "the gradient covers the fill");
+  assert.equal(run({ gradient: { angle: 90, stops: [["#000000", 0], ["#ffffff", 1]] } }).length, 1, "one end is too light");
+  assert.deepEqual(run({ fill: "#ffffff", image: "a".repeat(32) }), [], "a picture cannot be judged");
 });

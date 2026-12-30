@@ -295,7 +295,7 @@ textarea.text-edit, textarea.text-edit:focus, textarea.text-edit:hover {
 .num:focus-within { background: var(--sheet) !important; box-shadow: 0 0 0 1.5px var(--ink); }
 .num label { flex: none; cursor: ew-resize; user-select: none; touch-action: none; white-space: nowrap; }
 .num input { flex: 1; width: 0; text-align: right; padding: 0 8px 0 4px !important; background: none !important; box-shadow: none !important; }
-.row { display: grid; grid-template-columns: 54px minmax(0, 1fr); align-items: center; gap: 6px; }
+.row { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 6px; }
 .row .select { height: 28px; }
 .tall { display: grid; gap: 4px; }
 .sized { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 6px; }
@@ -485,3 +485,10 @@ dialog footer [role=status] { margin-right: auto; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after, ::backdrop { animation: none !important; transition: none !important; } }
 @media (forced-colors: active) { .layer.on, [aria-pressed=true], [aria-checked=true], [aria-selected=true] { outline: 2px solid Highlight; outline-offset: -2px; } }
+
+/* What the agent is doing right now, above the review. */
+.now { display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: var(--t-small); font-variant-numeric: tabular-nums; }
+.now::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 3px; background: var(--machine-mark); animation: working 1.2s ease-in-out infinite alternate; }
+.now[hidden] { display: none; }
+@keyframes working { to { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .now::before { animation: none; } }

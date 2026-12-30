@@ -19,6 +19,7 @@ const ICONS = {
   rect: 'M2.5 3.5h11v9h-11z',
   ellipse: 'M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11z',
   text: 'M3 4.5v-2h10v2M8 2.5v11M6 13.5h4',
+  icon: 'M8 2l1.7 3.900 4.300.4-3.300 2.800 1 4.200L8 11.100l-3.700 2.200 1-4.200L2 6.300l4.300-.4z',
   undo: 'M5.5 3L2.5 6l3 3M2.5 6h7a4 4 0 0 1 0 8H6',
   redo: 'M10.5 3l3 3-3 3M13.5 6h-7a4 4 0 0 0 0 8H10',
   eye: 'M1.5 8S4 3.8 8 3.8 14.500 8 14.500 8 12 12.200 8 12.200 1.500 8 1.500 8zM8 6.200a1.800 1.800 0 1 0 0 3.600a1.800 1.800 0 1 0 0-3.600z',
@@ -52,7 +53,7 @@ export function icon(name) {
 }
 export const iconFor = n => (n.type === 'frame' && n.layout !== 'none' ? n.layout : n.type);
 
-export const TYPE = { frame: 'Marco', rect: 'Rectángulo', ellipse: 'Elipse', text: 'Texto' };
+export const TYPE = { frame: 'Marco', rect: 'Rectángulo', ellipse: 'Elipse', text: 'Texto', icon: 'Icono' };
 export const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 // ---------- popovers ----------

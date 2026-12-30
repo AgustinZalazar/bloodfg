@@ -270,6 +270,8 @@ pub fn put_resolved(t: Tree, mut o: std.bytes.Bytes) {
         put_f64(mut o, "opacity", std.f64.round(b.opacity * 1000000.0) / 1000000.0)
         put_clips(b.clips, mut o)
         if n.kind == Kind.Text { put_lines(n, b, mut o) }
+        if n.kind == Kind.Icon { put_str(mut o, "icon", n.icon) }
+        put_effects(t, n, mut o)
         o.push_byte('}')
     }
 }
@@ -321,4 +323,5 @@ priv fn put_lines(n: Node, b: Box, mut o: std.bytes.Bytes) {
     o.push_byte(']')
     put_f64(mut o, "fontSize", n.font_size)
     put_f64(mut o, "fontWeight", n.font_weight)
+    if n.font != "" { put_str(mut o, "font", n.font) }
 }
