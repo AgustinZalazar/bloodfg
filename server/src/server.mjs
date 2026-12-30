@@ -10,6 +10,7 @@ import { Store } from './store.mjs';
 import { contentType, resolveStatic } from './static.mjs';
 import { AgentManager } from './agents.mjs';
 import { loadAdapters } from './adapters.mjs';
+import { DesignRenderer, RenderError } from './render.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MAX_BROWSER = 64 * 1024 * 1024;
@@ -51,6 +52,7 @@ export async function startServer(o = {}) {
   });
   const store = new Store(dataDir, engine);
   store.open();
+  const renderer = new DesignRenderer(webDir);
 
   function sendDrafts() {
     const res = engine.call({ cmd: 'draft_list' });
@@ -156,6 +158,19 @@ export async function startServer(o = {}) {
       json(200, res);
       return notify();
     }
+    // A picture of the draft for its AI: { id? }. See render.mjs.
+    if (url === '/api/render' && draft) {
+      const { id = '' } = await readJson(req, 10_000) ?? {};
+      const doc = engine.call({ cmd: 'doc', target: draft }), res = engine.call({ cmd: 'resolve', target: draft });
+      if (!doc.ok || !res.ok) return json(200, doc.ok ? res : doc);
+      if (typeof id !== 'string' || (id && !doc.nodes.some((/** @type {any} */ n) => n.id === id))) return json(200, fail('unknown_node', `There is no node "${String(id).slice(0, 80)}". Call get_document to see the ids.`));
+      try {
+        return json(200, { ok: true, images: await renderer.render(doc.nodes, res.nodes, id) });
+      } catch (e) {
+        if (!(e instanceof RenderError)) console.error(e);
+        return json(200, fail('no_picture', e instanceof RenderError ? e.message : 'The picture could not be drawn. Rely on inspect_layout instead.'));
+      }
+    }
     // Used by `npm run mcp-config`: a draft and a token for an AI the user connects by hand.
     if (url === '/api/mcp-session' && !draft) {
       const { res, notify } = run({ cmd: 'draft_new', id: newDraftId(), label: 'External AI' });
@@ -236,6 +251,7 @@ export async function startServer(o = {}) {
       closed = true;
       agents.close();
       store.flush();
+      await renderer.close();
       for (const c of wss.clients) c.terminate();
       server.closeAllConnections();
       await new Promise(r => server.close(r));

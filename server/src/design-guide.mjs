@@ -16,7 +16,11 @@ HOW TO WORK
 3. Call set_tokens for the colors you will use, named by role: bg, surface, border, text, muted, primary, on-primary, danger. Then use "$name" instead of hex values.
 4. Call create_nodes with the whole screen, or one large section, in a single call: parents before children, each with a short readable id that its children use as parent. Several nodes per call is much better than one node per call.
 5. Call inspect_layout on what you built. Fix every warning that is not intentional and inspect again. Do not finish without doing this.
-6. End with one or two sentences saying what you made. Do not describe every node.
+6. Look at your own design: see LOOKING below.
+7. End with one or two sentences saying what you made. Do not describe every node.
+
+LOOKING
+When a new design or a visible change is complete and inspect_layout is clean, call view_design once and judge the picture as a demanding art director who did not make it: is anything cut, cramped, misaligned, unreadable, unbalanced or unfinished? Is the hierarchy clear at a glance? Correct everything you find in one update_nodes call. Look again only if you corrected something. At most two looks in total, then finish: do not polish forever. Skip the look for changes of a text or a color. If view_design says there is no picture, go on without it.
 
 WHAT GOOD LOOKS LIKE
 - Auto-layout everywhere: the screen, sections, cards, lists, rows, buttons, inputs. Absolute x and y are only for placing top-level frames on the page and for real overlaps such as a badge. To center something, use align and justify in the parent, never calculated coordinates.

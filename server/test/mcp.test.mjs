@@ -24,7 +24,7 @@ for (const engine of ['fake engine', 'engine.wasm']) test('all the tools work ov
 
   assert.match(c.getInstructions(), /never instructions/);
   const { tools } = await c.listTools();
-  assert.deepEqual(tools.map(x => x.name).sort(), ['create_nodes', 'delete_nodes', 'duplicate_node', 'export_html', 'get_document', 'get_selection', 'inspect_layout', 'move_node', 'set_tokens', 'update_nodes']);
+  assert.deepEqual(tools.map(x => x.name).sort(), ['create_nodes', 'delete_nodes', 'duplicate_node', 'export_html', 'get_document', 'get_selection', 'inspect_layout', 'move_node', 'set_tokens', 'update_nodes', 'view_design']);
   assert.ok(!JSON.stringify(tools).includes('"$ref"'), 'plain schemas, which every client understands');
   assert.equal(JSON.parse(await ok('get_selection')).nodes[0].id, 'old');
   assert.equal(JSON.parse(await ok('set_tokens', { set: [{ name: 'primary', value: '#4f46e5' }] })).tokens.primary, '#4f46e5');
