@@ -25,3 +25,7 @@ La IA trabaja en un borrador; el original no cambia hasta que lo aceptas.
 
 El motor ya viene compilado. Para recompilarlo hacen falta Blood 0.0.26 y LLVM en `%LOCALAPPDATA%\bloodfg-tools`.
 El diseño técnico está en `docs/CONTRACT.md`.
+
+## Licencia
+
+MIT, ver `LICENSE`. Los íconos y las fuentes incluidos conservan las suyas: ver `licenses/`.
