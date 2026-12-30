@@ -1,18 +1,23 @@
 // The pictures of a document: preparing and sending files, loading them for the canvas, embedding them in an export.
-import { state, doc, apply, select, readOnly, sayReadOnly, notify, fail } from './store.js';
+import { state, project, doc, apply, select, readOnly, sayReadOnly, notify, fail } from './store.js';
 import { newId } from './tree.js';
 
 const TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/avif', 'image/gif'];
 const MAX_SIDE = 2400;
-const loaded = new Map(); // id -> the image, null when it cannot be shown, or the promise of either
+const loaded = new Map(); // address -> the image, null when it cannot be shown, or the promise of either
+
+/** Images belong to a project: this says whose are drawn from now on. */
+let folder = '/assets/';
+export const imagesFrom = path => { folder = path; };
 
 export function loadImage(id) {
-  if (!loaded.has(id)) {
+  const url = folder + id;
+  if (!loaded.has(url)) {
     const img = new Image();
-    img.src = `/assets/${id}`;
-    loaded.set(id, img.decode().then(() => img, () => null).then(r => { loaded.set(id, r); return r; }));
+    img.src = url;
+    loaded.set(url, img.decode().then(() => img, () => null).then(r => { loaded.set(url, r); return r; }));
   }
-  return loaded.get(id);
+  return loaded.get(url);
 }
 
 /** Like CSS `center / cover` or `contain`. `outline` adds the shape of the node to the path. */
@@ -44,7 +49,7 @@ export async function upload(file) {
   let body;
   try { body = await prepare(file); } catch { notify('Esa imagen no se puede leer.', { bad: true }); return null; }
   try {
-    const r = await (await fetch('/api/images', { method: 'POST', body, headers: { 'x-name': encodeURIComponent(file.name.slice(0, 120)) } })).json();
+    const r = await (await fetch(`/api/images?p=${project}`, { method: 'POST', body, headers: { 'x-name': encodeURIComponent(file.name.slice(0, 120)) } })).json();
     if (r.ok) return r;
     fail(r.error);
   } catch { notify('No se pudo guardar la imagen.', { bad: true }); }
@@ -97,7 +102,7 @@ async function place(files, { parent, index, at, w }) {
 export async function embedImages(html, read) {
   const ids = [...new Set([...html.matchAll(/var\(--img-([0-9a-f]{32}),none\)/g)].map(m => m[1]))], rules = [];
   for (const id of ids) {
-    const f = await read(`/assets/${id}`);
+    const f = await read(folder + id);
     if (f) rules.push(`--img-${id}:url(data:${f.type};base64,${f.base64})`);
   }
   return rules.length ? html.replace('</head>', () => `<style>\n:root{${rules.join(';\n')}}\n</style>\n</head>`) : html;

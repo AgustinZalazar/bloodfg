@@ -4,16 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>bloodfg</title>
-<link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="preload" href="fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
-<script src="js/theme.js"></script>
-<link rel="stylesheet" href="style.css">
-<script type="module" src="js/main.js"></script>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+<script src="/js/theme.js"></script>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/projects.css">
+<script type="module" src="/js/main.js"></script>
 </head>
 <body data-status="connecting">
 <header class="bar">
   <div class="brand">
-    <span class="mark-two" aria-hidden="true"></span><h1>bloodfg</h1><span id="status" role="status">Conectando</span>
+    <a class="home" href="/" aria-label="Todos los proyectos" title="Todos los proyectos"><span class="mark-two" aria-hidden="true"></span></a><h1><button type="button" id="project" aria-haspopup="menu" aria-expanded="false" title="Proyecto"><span>…</span></button></h1><span id="status" role="status">Conectando</span>
     <button type="button" class="tool" id="left" aria-label="Panel del agente" aria-pressed="true" title="Mostrar u ocultar el agente"></button>
   </div>
   <div id="sheets" role="tablist" aria-label="Original y borradores"></div>

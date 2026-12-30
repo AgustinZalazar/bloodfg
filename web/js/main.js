@@ -6,9 +6,11 @@ import { initLayers, rename } from './layers.js';
 import { initProps } from './props.js';
 import { initAgent, focusPrompt as writePrompt } from './agent.js';
 import { openExport } from './export.js';
-import { initImages } from './images.js';
+import { imagesFrom, initImages } from './images.js';
 import { copyNodes, pasteOps, topmost, isAuto, newId, inAuto } from './tree.js';
 import { intersects, union } from './geometry.js';
+import { editorMenu, watchOthers } from './projects.js';
+import { toasts } from './toast.js';
 import { el, icon, menu, closePopover, popoverOpen } from './dom.js';
 
 const q = s => document.querySelector(s);
@@ -104,6 +106,14 @@ function overlay() {
   const box = q('#state'), d = doc();
   const say = (title, text, ...actions) => { box.hidden = false; box.replaceChildren(el('strong', {}, title), text && el('p', {}, text), ...actions.filter(Boolean)); };
   box.className = 'state';
+  const mine = state.projects.get(S.project), code = state.loadError?.code;
+  const all = el('a', { class: 'quiet', href: '/' }, 'Ver los proyectos');
+  if (mine?.trashed || code === 'project_trashed') {
+    return say('Este proyecto está en la papelera', 'Restáuralo para seguir trabajando en él.', all,
+      el('button', { type: 'button', class: 'accept', onclick: async () => { const r = await S.manage({ cmd: 'restore', id: S.project }); if (r.ok) S.reload(); else S.fail(r.error); } }, 'Restaurar'));
+  }
+  if ((state.projectsReady && !mine) || code === 'unknown_project') return say('Este proyecto ya no existe', '', all);
+  if (code === 'project_damaged') return say('No se puede abrir este proyecto', `${state.loadError.message} El archivo no se ha tocado, y los demás proyectos funcionan.`, all, el('button', { type: 'button', class: 'accept', onclick: S.reload }, 'Volver a intentarlo'));
   if (state.loadError && !d) {
     return say('No se pudo abrir el documento', 'El servidor respondió con un error.', el('button', { type: 'button', class: 'accept', onclick: S.reload }, 'Volver a intentarlo'));
   }
@@ -118,7 +128,7 @@ function overlay() {
   }
   box.hidden = true;
 }
-on('doc view tool status', overlay);
+on('doc view tool status projects', overlay);
 on('doc', () => { if (!fitted && doc()) { fitted = true; C.fit(); } });
 on('status', () => {
   document.body.dataset.status = state.status;
@@ -135,18 +145,7 @@ on('selection', () => {
 });
 
 // ---------- notices ----------
-let toastTimer = 0;
-on('toast', ({ text, detail, bad, quiet, action, run }) => {
-  const box = q('#toast');
-  clearTimeout(toastTimer);
-  box.className = bad ? 'toast bad' : 'toast';
-  box.replaceChildren(...[
-    el('span', {}, text), detail && el('small', {}, detail),
-    action && el('button', { type: 'button', class: 'quiet', onclick: () => { box.hidden = true; run(); } }, action),
-    el('button', { type: 'button', class: 'tool', 'aria-label': 'Cerrar el aviso', onclick: () => { box.hidden = true; } }, icon('close'))].filter(Boolean));
-  box.hidden = false;
-  toastTimer = setTimeout(() => { box.hidden = true; }, bad ? 9000 : quiet ? 1800 : 5000);
-});
+toasts(q('#toast'));
 
 // Combinations separated by "," are drawn as keys; a word in lower case is a gesture.
 const KEYS = [
@@ -261,6 +260,21 @@ addEventListener('paste', async e => {
   const r = await apply(made.ops, 'Pegar');
   if (r.ok) select(topmost(doc().tree, made.roots));
 });
+
+// ---------- project ----------
+const projectButton = q('#project');
+imagesFrom(`/p/${S.project}/assets/`);
+projectButton.addEventListener('click', () => menu(projectButton, editorMenu({ online, before: C.flushNudge })));
+let trashed = 0;
+on('projects', () => {
+  const p = state.projects.get(S.project);
+  if (!p) return;
+  if (trashed && !p.trashed) S.reload(); // restored: it was opened again, and its revisions start over
+  trashed = p.trashed;
+  projectButton.firstElementChild.textContent = projectButton.title = p.name;
+  document.title = `${p.name} · bloodfg`;
+});
+watchOthers();
 
 // ---------- go ----------
 C.initCanvas(q('#stage'));
