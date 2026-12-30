@@ -30,6 +30,10 @@ const ICONS = {
   row: 'M2 2v12M14 2v12M5 5.500h2.500v5H5zM9 5.500h2v5H9z',
   col: 'M2 2h12M2 14h12M5.500 5h5v2.500h-5zM5.500 9h5v2h-5z',
   plus: 'M8 3v10M3 8h10',
+  more: 'M3.500 7.200a.8.8 0 1 0 0 1.600a.8.8 0 1 0 0-1.600zM8 7.200a.8.8 0 1 0 0 1.600a.8.8 0 1 0 0-1.600zM12.500 7.200a.8.8 0 1 0 0 1.600a.8.8 0 1 0 0-1.600z',
+  search: 'M7 2.500a4.500 4.500 0 1 0 0 9a4.500 4.500 0 1 0 0-9zM10.300 10.300l3.200 3.200',
+  trash: 'M2.500 4.500h11M6 4.500v-2h4v2M4 4.500l.7 9h6.600l.7-9',
+  out: 'M9 2.500H3.500v11H9M7 8h7M11 5l3 3-3 3',
   send: 'M8 13.500v-11M3.500 7L8 2.500 12.500 7',
   stop: 'M4 4h8v8H4z',
   help: 'M6 6a2 2 0 1 1 3 1.700c-.7.4-1 .8-1 1.600M8 11.500v.6',
@@ -75,7 +79,7 @@ export function popover(anchor, node, { onClose, align = 'start' } = {}) {
   closePopover();
   if (same) return false;
   node.classList.add('popover');
-  document.body.append(node);
+  (anchor.closest('dialog') || document.body).append(node); // over a dialog there is only what is inside it
   const a = anchor.getBoundingClientRect(), w = node.offsetWidth, h = node.offsetHeight;
   const left = align === 'end' ? a.right - w : a.left;
   const below = a.bottom + 4 + h <= innerHeight || a.top - 4 - h < 0;

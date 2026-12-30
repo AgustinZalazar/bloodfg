@@ -1,4 +1,4 @@
-// Test server: the real one, with a temporary document and a fake AI. node web/test/dev-server.mjs [port] [layers]
+// Test server: the real one, with temporary data and a fake AI. node web/test/dev-server.mjs [port] [layers]
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,21 +26,30 @@ const seed = [
   { op: 'create', node: { id: 'box', type: 'rect', parent: 'screen', name: 'Nota', x: 24, y: 220, w: 200, h: 90, fill: '', stroke: '$vino', strokeW: 2, radius: 6 } },
 ];
 
-export async function testServer({ port = 0, layers = 0, empty = false } = {}) {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bloodfg-web-'));
+export const PROJECT = 'p0000000000aa'; // always the same, so that a page finds it in a server that started again
+
+/** `url` is the editor with the project, `home` the start screen. `none`: without any project. `dataDir`: with what is there. */
+export async function testServer({ port = 0, layers = 0, empty = false, none = false, dataDir: given = '' } = {}) {
+  const dataDir = given || fs.mkdtempSync(path.join(os.tmpdir(), 'bloodfg-web-'));
   const wasm = path.join(ROOT, 'engine/dist/engine.wasm'), real = fs.existsSync(wasm) && !process.env.FAKE_ENGINE;
   const make = real ? await loadWasmEngine(wasm) : fakeEngine;
-  const createEngine = () => {
+  const content = () => {
     const e = make();
     const run = ops => { const r = JSON.parse(e.call(JSON.stringify({ cmd: 'apply', label: 'seed', ops }))); if (!r.ok) throw new Error(r.error.message); };
     if (!empty) run(seed);
     for (let i = 0; i < layers; i += 500) {
       run(Array.from({ length: Math.min(500, layers - i) }, (_, k) => ({ op: 'create', node: { type: ['rect', 'ellipse', 'text'][(i + k) % 3], x: 500 + ((i + k) % 50) * 60, y: Math.floor((i + k) / 50) * 60, w: 48, h: 48, text: 'Capa', radius: 4 } })));
     }
-    return e;
+    return JSON.parse(e.call(JSON.stringify({ cmd: 'save' }))).file;
   };
-  const app = await startServer({ port, dataDir, createEngine, adapters: [fake, missing] });
-  return { ...app, real, async close() { await app.close(); fs.rmSync(dataDir, { recursive: true, force: true }); } };
+  if (!none && !given) {
+    const dir = path.join(dataDir, 'projects', PROJECT);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'document.json'), JSON.stringify(content()));
+    fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ version: 1, name: 'La Taberna', created: Date.now() }));
+  }
+  const app = await startServer({ port, dataDir, createEngine: make, adapters: [fake, missing] });
+  return { ...app, url: `${app.url}/p/${PROJECT}`, home: app.url, dataDir, real, async close() { await app.close(); if (!given) fs.rmSync(dataDir, { recursive: true, force: true }); } };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

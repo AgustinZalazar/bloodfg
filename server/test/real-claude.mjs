@@ -28,6 +28,6 @@ try {
 } finally {
   for (const f of cleanup) f();
   await app.close();
-  console.log('saved nodes:', JSON.parse(fs.readFileSync(`${dataDir}/document.json`, 'utf8')).nodes.length);
+  console.log('saved nodes:', JSON.parse(fs.readFileSync(`${dataDir}/projects/${app.work.disk.list()[0].id}/document.json`, 'utf8')).nodes.length);
   fs.rmSync(dataDir, { recursive: true, force: true });
 }

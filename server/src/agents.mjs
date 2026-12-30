@@ -1,5 +1,8 @@
 // Runs the AI CLIs, each process bound to one draft. Starting one takes seconds, so a CLI that can
 // stay open is started when the person begins to write and kept for the next request.
+//
+// Each open project has its own manager: what it started, also ahead of a request, is only in its
+// lists and can only get its drafts. What the computer has once is shared: see AgentPool.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,7 +10,7 @@ import crypto from 'node:crypto';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { fail } from './engine.mjs';
-import { closeGuard, execShort, findCommand, guardRun, killTree, start } from './proc.mjs';
+import { execShort, findCommand, guardRun, killTree, start } from './proc.mjs';
 import { DESIGN_GUIDE } from './design-guide.mjs';
 import { shortName, summarize } from './summary.mjs';
 import { readerFor } from './live.mjs';
@@ -33,10 +36,41 @@ const LOGIN_MS = 10 * 60_000; // a sign-in is not checked again for this long; t
  * @typedef {{ id: string, draft: string, stop: (why: string) => void }} Run
  */
 
+/** What the managers of all the projects share: the CLIs that are installed and the limits. */
+export class AgentPool {
+  /** @param {Adapter[]} adapters */
+  constructor(adapters) {
+    this.adapters = adapters;
+    /** @type {Set<AgentManager>} */
+    this.managers = new Set();
+    /** @type {{ at: number, list: Promise<any[]> } | null} */
+    this.cache = null;
+    /** Provider -> when it was last seen signed in. @type {Map<string, number>} */
+    this.signedIn = new Map();
+  }
+
+  /** Runs that go on or are being prepared. */
+  get busy() { return [...this.managers].reduce((n, m) => n + m.runs.size + m.starting.size, 0); }
+
+  providers() {
+    if (!this.cache || Date.now() - this.cache.at > 30_000) {
+      this.cache = { at: Date.now(), list: Promise.all(this.adapters.map(async a => {
+        const cmd = findCommand(a.bin);
+        const v = cmd && await execShort(cmd, ['--version']);
+        return {
+          id: a.id, name: a.name, installed: !!cmd, version: v?.code === 0 ? v.out.match(/\d+\.\d+\S*/)?.[0] ?? '' : '',
+          loginHint: a.loginHint, models: a.models,
+        };
+      })) };
+    }
+    return this.cache.list;
+  }
+}
+
 export class AgentManager {
   /**
    * @param {object} o
-   * @param {Adapter[]} o.adapters
+   * @param {AgentPool} o.pool
    * @param {number} o.timeoutMs
    * @param {() => string} o.url
    * @param {(draft: string) => string} o.openSession
@@ -56,24 +90,21 @@ export class AgentManager {
     this.runs = new Map();
     /** By draft. @type {Map<string, Conversation>} */
     this.conversations = new Map();
-    /** @type {{ at: number, list: Promise<any[]> } | null} */
-    this.cache = null;
     /** Drafts whose run is being prepared. @type {Set<string>} */
     this.starting = new Set();
     /** Started before its draft exists, for the next new request. @type {{ draft: string, conv: Conversation } | null} */
     this.spare = null;
     /** @type {Promise<void>} */
     this.warming = Promise.resolve();
-    /** Provider -> when it was last seen signed in. @type {Map<string, number>} */
-    this.signedIn = new Map();
     this.closed = false;
+    o.pool.managers.add(this);
   }
 
   /** @param {Adapter} a @param {{ file: string, args: string[] }} cmd @returns {Promise<string>} what is wrong, or "" */
   async login(a, cmd) {
-    if (Date.now() - (this.signedIn.get(a.id) ?? -Infinity) < LOGIN_MS) return '';
+    if (Date.now() - (this.o.pool.signedIn.get(a.id) ?? -Infinity) < LOGIN_MS) return '';
     const problem = await a.checkLogin?.(args => execShort(cmd, args)) ?? '';
-    if (!problem) this.signedIn.set(a.id, Date.now());
+    if (!problem) this.o.pool.signedIn.set(a.id, Date.now());
     return problem;
   }
 
@@ -81,7 +112,7 @@ export class AgentManager {
   warm(m) {
     const next = this.warming.then(async () => {
       const { provider, model = '', draft } = m;
-      const a = this.o.adapters.find(x => x.id === provider), cmd = a?.say && findCommand(a.bin);
+      const a = this.o.pool.adapters.find(x => x.id === provider), cmd = a?.say && findCommand(a.bin);
       if (!a || !cmd || !goodModel(model) || this.closed) return;
       const busy = () => this.closed || (draft !== undefined && (typeof draft !== 'string' || !this.o.hasDraft(draft) || this.starting.has(draft) || [...this.runs.values()].some(r => r.draft === draft)));
       if (busy() || await this.login(a, cmd) || busy()) return;
@@ -114,9 +145,9 @@ export class AgentManager {
     clearTimeout(w.timer);
     w.timer = setTimeout(() => (this.spare?.conv === conv ? this.dropSpare() : w.kill()), this.o.idleMs ?? 5 * 60_000);
     w.timer.unref();
-    const idle = [...this.conversations.values(), ...(this.spare ? [this.spare.conv] : [])].filter(c => c.worker?.idleSince);
-    idle.sort((x, y) => /** @type {Worker} */ (x.worker).idleSince - /** @type {Worker} */ (y.worker).idleSince);
-    for (const c of idle.slice(0, -MAX_IDLE)) if (this.spare?.conv === c) this.dropSpare(); else c.worker?.kill();
+    const idle = [...this.o.pool.managers].flatMap(m => [...m.conversations.values(), ...(m.spare ? [m.spare.conv] : [])].filter(c => c.worker?.idleSince).map(c => ({ m, c })));
+    idle.sort((x, y) => /** @type {Worker} */ (x.c.worker).idleSince - /** @type {Worker} */ (y.c.worker).idleSince);
+    for (const { m, c } of idle.slice(0, -MAX_IDLE)) if (m.spare?.conv === c) m.dropSpare(); else c.worker?.kill();
   }
 
   /** @param {string} draft @param {Adapter} a @returns {Conversation} */
@@ -133,20 +164,6 @@ export class AgentManager {
   /** What was selected when the current request of a draft was sent. @param {string} draft */
   selection(draft) { return this.conversations.get(draft)?.selection ?? []; }
 
-  providers() {
-    if (!this.cache || Date.now() - this.cache.at > 30_000) {
-      this.cache = { at: Date.now(), list: Promise.all(this.o.adapters.map(async a => {
-        const cmd = findCommand(a.bin);
-        const v = cmd && await execShort(cmd, ['--version']);
-        return {
-          id: a.id, name: a.name, installed: !!cmd, version: v?.code === 0 ? v.out.match(/\d+\.\d+\S*/)?.[0] ?? '' : '',
-          loginHint: a.loginHint, models: a.models,
-        };
-      })) };
-    }
-    return this.cache.list;
-  }
-
   /**
    * @param {any} m the agent_run message
    * @returns {Promise<{ res: any, begin?: () => void }>} begin() starts it, once the response is sent
@@ -155,15 +172,15 @@ export class AgentManager {
     const bad = (/** @type {string} */ message, code = 'bad_request') => ({ res: fail(code, message) });
     const { prompt, model = '', selection = [], provider } = m;
     let draft = m.draft;
-    const a = this.o.adapters.find(x => x.id === provider);
-    if (!a) return bad(`Unknown provider. Use one of: ${this.o.adapters.map(x => x.id).join(', ')}.`);
+    const a = this.o.pool.adapters.find(x => x.id === provider);
+    if (!a) return bad(`Unknown provider. Use one of: ${this.o.pool.adapters.map(x => x.id).join(', ')}.`);
     if (typeof prompt !== 'string' || !prompt.trim()) return bad('Write what you want the AI to do.');
     if (prompt.length > MAX_PROMPT) return bad(`The prompt is longer than ${MAX_PROMPT} characters.`);
     if (!goodModel(model)) return bad('That model name is not valid.');
     if (!Array.isArray(selection) || selection.some(s => typeof s !== 'string' || !/^[\w-]{1,64}$/.test(s))) return bad('"selection" must be a list of node ids.');
     if (draft !== undefined && (typeof draft !== 'string' || !this.o.hasDraft(draft))) return bad('That draft no longer exists.', 'unknown_target');
     if (draft && (this.starting.has(draft) || [...this.runs.values()].some(r => r.draft === draft))) return bad('An AI is already working on that draft. Wait for it or stop it first.', 'conflict');
-    if (this.runs.size + this.starting.size >= MAX_RUNS) return bad(`At most ${MAX_RUNS} runs at the same time. Stop one first.`, 'limit');
+    if (this.o.pool.busy >= MAX_RUNS) return bad(`At most ${MAX_RUNS} runs at the same time. Stop one first.`, 'limit');
 
     const cmd = findCommand(a.bin);
     if (!cmd) return bad(`${a.name} is not installed: the command "${a.bin}" was not found.`, 'not_installed');
@@ -273,7 +290,7 @@ export class AgentManager {
     const stop = (/** @type {string} */ why) => finish({ k: 'error', message: why });
     const failed = (/** @type {string} */ why, /** @type {number | null} */ code) => {
       const out = a.isLoginError?.(why, code);
-      if (out) this.signedIn.delete(a.id);
+      if (out) this.o.pool.signedIn.delete(a.id);
       stop(out ? loginMessage(`${a.name} is signed out.`, a) : `${a.name}: ${why}`);
     };
     this.runs.set(id, { id, draft, stop });
@@ -388,10 +405,10 @@ export class AgentManager {
   }
 
   /** Resolves when the temporary folders are gone too, or after a moment. */
-  async close() {
+  async close(why = 'The server was closed.') {
     this.closed = true;
-    this.stopAll('The server was closed.');
-    closeGuard();
+    this.stopAll(why);
+    this.o.pool.managers.delete(this);
     await Promise.race([Promise.all(removing), new Promise(r => setTimeout(r, 3000).unref())]);
   }
 }

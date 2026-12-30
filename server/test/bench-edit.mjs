@@ -1,4 +1,5 @@
 // By hand only, it uses your Claude subscription: node server/test/bench-edit.mjs <document.json> [model] [rounds]
+// ONE=1 makes one request a round instead of three. SHORT=1 prints one line each.
 // Where the time of a small change goes: login check, start of the CLI, each turn of the model, change on screen, end.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -51,6 +52,7 @@ try {
   };
   for (let i = 0; i < +rounds; i++) {
     const d = await go('selected', { prompt: 'Cambiá este botón a verde oscuro', selection: [button] });
+    if (process.env.ONE) continue;
     await go('follow-up', { prompt: 'Mejor en azul marino', selection: [button], draft: d });
     await go('not selected', { prompt: `Cambiá a rojo el botón "${label.text}"` });
   }

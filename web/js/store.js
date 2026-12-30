@@ -6,6 +6,9 @@ const listeners = new Map();
 export const on = (names, fn) => names.split(' ').forEach(n => listeners.set(n, [...(listeners.get(n) || []), fn]));
 export const emit = (name, data) => (listeners.get(name) || []).forEach(f => f(data));
 
+/** Id of the project of this page, from its address; "" on the start screen. */
+export const project = globalThis.location?.pathname.match(/^\/p\/(p[0-9a-f]{12})/)?.[1] ?? '';
+
 export const state = {
   status: 'connecting',
   loadError: null,
@@ -22,6 +25,8 @@ export const state = {
   editing: null,          // id of the text being typed
   providers: null,        // null = asking, [] = none, {error}
   talks: new Map(),       // draft -> conversation with the agent
+  projects: new Map(),    // id -> what the start screen shows of it
+  projectsReady: false,
 };
 
 export const doc = () => state.docs[state.view] || null;
@@ -41,6 +46,11 @@ const EXPLAIN = {
   conflict: 'El borrador choca con cambios posteriores del original.',
   not_installed: 'Ese agente no está instalado.',
   signed_out: 'El agente no tiene la sesión iniciada.',
+  unknown_project: 'Ese proyecto ya no existe.',
+  project_trashed: 'Ese proyecto está en la papelera.',
+  project_damaged: 'Ese proyecto no se puede abrir.',
+  drafts_open: 'El proyecto tiene borradores abiertos.',
+  not_saved: 'No se pudo guardar en el otro proyecto. Aquí no ha cambiado nada.',
   engine_crash: 'El motor falló y se ha reiniciado. Los borradores se han perdido; el original se ha recuperado.',
 };
 export const explain = err => ({
@@ -52,6 +62,7 @@ export const fail = err => { const e = explain(err); notify(e.text, { detail: e.
 
 // ---------- network ----------
 const net = new Net({
+  query: project && `?p=${project}`,
   onStatus(s) {
     state.status = s;
     emit('status');
@@ -60,6 +71,7 @@ const net = new Net({
   onPush(m) {
     if (m.t === 'changed') onChanged(m.target, m.rev);
     else if (m.t === 'drafts') setDrafts(m.drafts);
+    else if (m.t === 'project') { if (m.project) state.projects.set(m.id, m.project); else state.projects.delete(m.id); emit('projects', m.id); }
     else if (m.t === 'agent') emit('agent-event', m);
     else if (m.t === 'error') { fail(m.error); hello(); } // the engine restarted: revisions may start over
   },
@@ -68,13 +80,27 @@ export const start = () => net.connect();
 export const retry = () => net.retry();
 export const cmd = req => net.send({ t: 'cmd', req });
 export const send = msg => net.send(msg);
+/** Something about projects, see `projects` in the contract. */
+export const manage = req => net.send({ t: 'projects', req });
 
+async function loadProjects() {
+  const r = await manage({ cmd: 'list' });
+  if (!r.ok) return;
+  state.projects = new Map(r.projects.map(p => [p.id, p]));
+  state.projectsReady = true;
+  emit('projects');
+}
+
+let mainError = null; // why the document could not be read the last time
 async function hello() {
+  loadProjects();
+  if (!project) return;
   state.loadError = null;
+  send({ t: 'talks' }).then(r => r.ok && emit('talks', r.talks));
   const [ok, list] = await Promise.all([sync('main', 0, true), cmd({ cmd: 'draft_list' }), loadProviders()]);
   if (list.ok) setDrafts(list.drafts);
   if (state.view !== 'main') sync(state.view, 0, true);
-  if (!ok && state.status === 'online') { state.loadError = true; emit('status'); }
+  if (!ok && state.status === 'online') { state.loadError = mainError || {}; emit('status'); }
 }
 export const reload = hello;
 
@@ -110,7 +136,7 @@ export function sync(target, rev = 0, force = false) {
 async function refresh(target) {
   for (let pass = 0; pass < 6; pass++) {
     const [raw, res] = await Promise.all([cmd({ cmd: 'doc', target }), cmd({ cmd: 'resolve', target })]);
-    if (!raw.ok || !res.ok) return false;
+    if (!raw.ok || !res.ok) { if (target === 'main') mainError = (raw.ok ? res : raw).error; return false; }
     if (target !== 'main') await loadDiff(target);
     state.docs[target] = {
       rev: Math.min(raw.rev, res.rev), nodes: raw.nodes, tokens: raw.tokens, tree: buildTree(raw.nodes),

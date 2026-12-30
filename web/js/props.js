@@ -6,6 +6,7 @@ import { round2 } from './geometry.js';
 import { el, icon, menu, TYPE, plural } from './dom.js';
 import { picker, swatch } from './picker.js';
 import { fontField, visualSections } from './props-visual.js';
+import { sendButton } from './projects.js';
 
 const MIXED = Symbol('mixed');
 let host, updates = [], shape = null, uid = 0;
@@ -76,7 +77,7 @@ function nodePanel(list) {
     el('header', { class: 'who' },
       icon(types.size === 1 ? list[0].type : 'several'),
       one ? textField({ k: 'name', label: 'Nombre', make: v => v.trim() && { name: v.trim() }, bare: true }) : countTitle(),
-      visibleButton()),
+      sendButton(updates), visibleButton()),
     section('Posición y tamaño',
       some(placed)
         ? pair(plain('x', 'X', { f: placed }), plain('y', 'Y', { f: placed }))

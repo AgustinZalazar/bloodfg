@@ -12,7 +12,7 @@ import { decode, encode } from './png.mjs';
 
 const createEngine = await loadWasmEngine(path.join(ROOT, 'engine/dist/engine.wasm'));
 const red = encode(40, 20, () => [255, 0, 0]);
-const add = async (app, body, headers = {}) => { const r = await fetch(app.url + '/api/images', { method: 'POST', body, headers: { cookie: app.cookie, origin: app.url, 'x-name': encodeURIComponent('mi foto\n.png'), ...headers } }); return { status: r.status, ...await r.json() }; };
+const add = async (app, body, headers = {}) => { const r = await fetch(app.url + `/api/images?p=${app.project}`, { method: 'POST', body, headers: { cookie: app.cookie, origin: app.url, 'x-name': encodeURIComponent('mi foto\n.png'), ...headers } }); return { status: r.status, ...await r.json() }; };
 
 test('only real PNG, JPEG and WebP files, by their bytes', () => {
   assert.deepEqual(sniff(red), { ext: 'png', w: 40, h: 20 });
@@ -39,20 +39,20 @@ test('adding and reading: only the editor page', async t => {
   assert.equal((await add(app, red, { cookie: 'x=1' })).status, 401);
   assert.equal((await add(app, red, { origin: 'http://evil.example' })).status, 403);
 
-  const get = (p, headers = { cookie: app.cookie }) => raw(app.port, { path: p, headers: { host: `127.0.0.1:${app.port}`, ...headers } });
+  const own = `/p/${app.project}`, get = (p, headers = { cookie: app.cookie }) => raw(app.port, { path: own + p, headers: { host: `127.0.0.1:${app.port}`, ...headers } });
   const got = await get(`/assets/${one.id}`);
   assert.deepEqual([got.status, got.headers['content-type'], got.headers['x-content-type-options']], [200, 'image/png', 'nosniff']);
   assert.match(got.headers['content-security-policy'], /sandbox/);
   assert.equal((await get(`/assets/${one.id}`, {})).status, 404);
   for (const p of ['/assets/index.json', '/assets/../document.json', '/assets/..%2fdocument.json', `/assets/${one.id}.png`, '/assets/__proto__', '/assets/']) assert.equal((await get(p)).status, 404, p);
 
-  fs.writeFileSync(path.join(dataDir, 'assets', `${'a'.repeat(32)}.png`), '<html>'); // not an image: ignored, not deleted
+  fs.writeFileSync(path.join(dataDir, 'projects', app.project, 'assets', `${'a'.repeat(32)}.png`), '<html>'); // not an image: ignored, not deleted
   await app.close();
   const again = await startServer({ port: 0, createEngine, dataDir, adapters: [] });
   t.after(() => again.close());
   const cookie = (await fetch(again.url)).headers.getSetCookie()[0].split(';')[0];
-  assert.equal((await fetch(`${again.url}/assets/${one.id}`, { headers: { cookie } })).status, 200);
-  assert.equal((await fetch(`${again.url}/assets/${'a'.repeat(32)}`, { headers: { cookie } })).status, 404);
+  assert.equal((await fetch(`${again.url}${own}/assets/${one.id}`, { headers: { cookie } })).status, 200);
+  assert.equal((await fetch(`${again.url}${own}/assets/${'a'.repeat(32)}`, { headers: { cookie } })).status, 404);
 });
 
 test('an AI sees the images and can only use those', { skip: !findBrowser() && 'no Chrome or Edge here' }, async t => {

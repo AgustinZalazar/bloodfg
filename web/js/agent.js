@@ -1,6 +1,6 @@
 // Agent panel: who works, what is asked, what it is doing, and what to do with its draft.
 // Rule of the product: nothing here touches main except the "Aceptar" button.
-import { state, on, doc, selected, send, cmd, sync, setView, select, notify, fail, loadProviders } from './store.js';
+import { state, on, emit, doc, selected, send, cmd, sync, setView, select, notify, fail, loadProviders } from './store.js';
 import { el, icon, menu, plural } from './dom.js';
 import { reveal, fit, viewRect } from './canvas.js';
 import { union, contains } from './geometry.js';
@@ -50,6 +50,7 @@ export function initAgent(host) {
   on('selection doc', contextLine);
   on('doc', () => { if (!current() && blank !== !doc()?.nodes.length) thread(); });
   on('agent-event', event);
+  on('talks', replay);
   on('doc', keepInView);
   setInterval(now, 1000);
   head(); thread(); review(); contextLine(); buttons();
@@ -166,14 +167,30 @@ async function stop() {
   if (!r.ok) { t.stopping = false; fail(r.error); buttons(); }
 }
 
-function event({ run, draft, ev }) {
+/** What was said while this page was not here: another project was open, or it was loaded again. */
+function replay(talks) {
+  for (const { draft, items } of talks) {
+    const t = talk(draft);
+    Object.assign(t, { items: [], run: null, finished: new Set(), early: undefined });
+    for (const { run, ev, prompt, at } of items) {
+      if (prompt !== undefined) { t.items.push({ k: 'user', text: prompt }); t.last = prompt; } else event({ run, draft, ev, at });
+    }
+    t.early = undefined;
+  }
+  shownTalk = null;
+  thread(); review(); buttons();
+  emit('drafts'); // which ones have an agent at work
+}
+
+/** `at`: when it happened, for one that is told later. */
+function event({ run, draft, ev, at }) {
   const t = talk(draft), last = t.items.at(-1);
   t.finished ||= new Set();
   if (ev.k === 'progress') { t.now = { ...ev, since: t.now?.phase === ev.phase && t.now?.name === ev.name ? t.now.since : Date.now() }; if (draft === state.view) now(); if (t.run === run) return; }
-  else t.now = { phase: 'thinking', since: Date.now() };
+  else t.now = { phase: 'thinking', since: at || Date.now() };
   if (t.run !== run && !t.finished.has(run)) { t.run = run; t.early ??= t.items.length; }
   if (ev.k === 'progress') return;
-  if (ev.k === 'start') { t.began = Date.now(); t.camera = null; }
+  if (ev.k === 'start') { t.began = at || Date.now(); t.camera = null; }
   if (ev.k === 'start') t.provider = providers().find(p => p.id === ev.provider)?.name || ev.provider;
   else if (ev.k === 'text') {
     if (last?.k === 'text' && last.run === run) last.text += `\n\n${ev.text}`;
@@ -184,9 +201,9 @@ function event({ run, draft, ev }) {
     const failed = ev.k === 'error' && !t.stopping; // a stop asked for here also ends in `error`
     t.items.push(failed ? { k: 'error', text: ev.message } : { k: 'done', text: t.stopping ? 'Detenido. Lo hecho hasta aquí sigue en el borrador.' : 'Terminado. Revisa el borrador.' });
     t.stopping = false;
-    if (draft !== state.view) notify(failed ? 'El agente se ha detenido con un error.' : 'El agente ha terminado su borrador.', { action: 'Ver', run: () => setView(draft) });
+    if (draft !== state.view && !at) notify(failed ? 'El agente se ha detenido con un error.' : 'El agente ha terminado su borrador.', { action: 'Ver', run: () => setView(draft) });
   }
-  if (draft === state.view) { thread(); review(); buttons(); }
+  if (draft === state.view && !at) { thread(); review(); buttons(); }
 }
 
 // ---------- activity ----------
@@ -195,7 +212,7 @@ function thread() {
   const t = current(), id = t?.draft ?? 'main';
   if (shownTalk !== id || id === 'main') { follow = true; shownTalk = id; shownCount = 0; $.log.replaceChildren(); }
   if (!t) return intro();
-  if (!t.items.length && !shownCount) $.log.replaceChildren(el('p', { class: 'note' }, t.run ? 'Leyendo el documento…' : 'La conversación anterior no está en esta ventana. Puedes seguir pidiendo cambios sobre el borrador.'));
+  if (!t.items.length && !shownCount) $.log.replaceChildren(el('p', { class: 'note' }, t.run ? 'Leyendo el documento…' : 'De este borrador no hay conversación. Puedes seguir pidiendo cambios sobre el borrador.'));
   else if (shownCount === 0) $.log.replaceChildren();
   t.items.forEach((it, i) => {
     if (i < shownCount - 1) return;

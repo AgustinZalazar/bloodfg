@@ -1,14 +1,16 @@
 // WebSocket client of contract section 4: request/response by `rid`, pushes, reconnection.
 
 export class Net {
-  constructor({ onStatus, onPush }) {
+  /** `query`: which project, for the address of the socket. */
+  constructor({ onStatus, onPush, query = '' }) {
+    this.query = query;
     this.onStatus = onStatus; this.onPush = onPush;
     this.rid = 0; this.pending = new Map(); this.tries = 0; this.ws = null; this.timer = 0;
   }
 
   connect() {
     clearTimeout(this.timer);
-    const ws = this.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    const ws = this.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws${this.query}`);
     ws.onopen = () => { this.tries = 0; this.onStatus('online'); };
     ws.onmessage = e => {
       let m;
