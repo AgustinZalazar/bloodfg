@@ -55,13 +55,13 @@ for (const [prompt, final] of [['stream', 3], ['stream invalid', 0]]) test(`node
   const first = await c.until(m => m.t === 'changed' && m.target === r.draft);
   const look = async cmd => c.cmd(cmd === 'draft_diff' ? { cmd, id: r.draft } : { cmd, target: r.draft });
   const early = await look('doc');
-  assert.ok(early.nodes.length >= 1 && early.rev >= first.rev && early.rev > 0 && early.rev < 1, JSON.stringify([early.rev, first.rev]));
+  assert.ok(early.nodes.length >= 1 && early.rev >= first.rev && early.rev % 1 > 0 && early.rev < 2, JSON.stringify([early.rev, first.rev]));
   assert.equal(early.nodes[0].name, 'Panel "}]{"');
   await c.until(m => m.ev?.k === 'progress' && m.ev.count === 4);
   const [full, res, diff] = await Promise.all([look('doc'), look('resolve'), look('draft_diff')]);
   assert.deepEqual(full.nodes.map(n => n.name), ['Panel "}]{"', 'T\\', 'Last']); assert.equal(full.nodes[1].text, '[{"x"}]');
   assert.equal(res.nodes.length, 3); assert.deepEqual(diff.added, full.nodes.map(n => n.id));
-  assert.ok(full.rev > early.rev && full.rev < 1);
+  assert.ok(full.rev > early.rev && full.rev < 2);
   await c.ended(r.run);
   const revs = c.seen.filter(m => m.t === 'changed' && m.target === r.draft).map(m => m.rev), end = await look('doc');
   assert.deepEqual(revs, [...revs].sort((a, b) => a - b), 'the editor always sees a newer revision');

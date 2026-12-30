@@ -1,0 +1,178 @@
+// An open project: its own engine, store, images, live previews, AI runs and agent sessions.
+// Nothing here knows about the other ones.
+import crypto from 'node:crypto';
+import { EngineHost, fail } from './engine.mjs';
+import { Store } from './store.mjs';
+import { Assets } from './assets.mjs';
+import { LivePreview } from './live.mjs';
+import { AgentManager } from './agents.mjs';
+import { describe } from './context.mjs';
+import { Refusal } from './refusal.mjs';
+
+const MAX_TALK = 400; // entries of one conversation
+
+/**
+ * @typedef {object} Shared what the server gives to every project
+ * @property {() => import('./engine.mjs').RawEngine} createEngine
+ * @property {import('./agents.mjs').AgentPool} pool
+ * @property {(id: string, msg: any) => void} send to the editors of that project, and only those
+ * @property {(id: string) => void} changed something of what the start screen shows
+ * @property {() => string} url
+ * @property {number} timeoutMs of a run
+ * @property {number} [idleMs]
+ */
+
+export class Project {
+  /** Throws, and touches nothing, if the document cannot be opened. @param {import('./projects.mjs').Projects} projects @param {string} id @param {Shared} shared */
+  constructor(projects, id, shared) {
+    this.id = id;
+    this.entry = projects.get(id);
+    this.shared = shared;
+    this.lastUsed = Date.now();
+    /** Agent token -> the only draft it may touch. @type {Map<string, string>} */
+    this.sessions = new Map();
+    /** What was said in each draft, for an editor that comes back. @type {Map<string, any[]>} */
+    this.talks = new Map();
+    let ready = false;
+    this.engine = new EngineHost(shared.createEngine, message => {
+      if (!ready) return; // opening the saved document: open() throws
+      console.error(`Project ${id}: ${message}`);
+      this.sessions.clear();
+      this.talks.clear();
+      this.live.forgetAll();
+      this.agents.stopAll('The engine crashed and the draft was lost.');
+      this.send({ t: 'error', error: { code: 'engine_crash', message } });
+      this.send({ t: 'changed', target: 'main', rev: this.engine.call({ cmd: 'doc' }).rev ?? 0 });
+      this.sendDrafts();
+    });
+    const dir = projects.path(id);
+    this.store = new Store(dir, this.engine, () => { projects.stat(this.entry); shared.changed(id); });
+    this.store.open();
+    this.assets = new Assets(dir);
+    this.live = new LivePreview(this.engine, shared.createEngine, (target, rev) => this.send({ t: 'changed', target, rev }));
+    this.agents = new AgentManager({
+      pool: shared.pool, timeoutMs: shared.timeoutMs, url: shared.url, idleMs: shared.idleMs, live: this.live,
+      openSession: draft => this.newSession(draft),
+      closeSession: token => { this.sessions.delete(token); },
+      hasDraft: draft => this.drafts().some(d => d.id === draft),
+      draftId: newDraftId,
+      newDraft: (draft, label) => { const { res, notify } = this.run({ cmd: 'draft_new', id: draft, label }); notify(); return res; },
+      emit: (run, draft, ev) => {
+        this.note(draft, { run, ev });
+        this.send({ t: 'agent', run, draft, ev });
+        if (['start', 'done', 'error'].includes(ev.k)) shared.changed(id);
+      },
+      imageCount: () => this.assets.list().length,
+      describe: (draft, selection, prompt) => { const d = this.engine.call({ cmd: 'doc', target: draft }); return d.ok ? describe(d, selection, prompt) : ''; },
+    });
+    ready = true;
+  }
+
+  get name() { return this.entry.name; }
+  /** @returns {any[]} */
+  drafts() { return this.engine.call({ cmd: 'draft_list' }).drafts ?? []; }
+  get working() { return this.agents.runs.size + this.agents.starting.size; }
+  /** Closing it now would lose something, or stop someone. */
+  get needed() { return this.working > 0 || this.store.dirtySince > 0 || this.drafts().length > 0; }
+
+  /** @param {any} msg */
+  send(msg) { this.shared.send(this.id, msg); }
+  sendDrafts() {
+    this.send({ t: 'drafts', drafts: this.drafts() });
+    this.shared.changed(this.id);
+  }
+
+  /** A command that has to work. @param {any} req */
+  ask(req) {
+    const res = this.engine.call(req);
+    if (!res.ok) throw new Refusal(res.error.code, res.error.message);
+    return res;
+  }
+
+  /** Runs a command and tells the editors. @param {any} req */
+  change(req) {
+    const { res, notify } = this.run(req);
+    notify();
+    return res;
+  }
+
+  /** @param {string} draft @param {string} why */
+  closeDraft(draft, why) {
+    for (const [token, d] of this.sessions) if (d === draft) this.sessions.delete(token);
+    this.agents.forget(draft, why);
+    this.live.forget(draft);
+    this.talks.delete(draft);
+  }
+
+  /** Runs a command and returns its response plus the notices to send after it. @param {any} req */
+  run(req) {
+    if (!req || typeof req !== 'object' || Array.isArray(req) || typeof req.cmd !== 'string') {
+      return { res: fail('bad_request', 'Send a JSON object with a "cmd" string.'), notify() {} };
+    }
+    const res = this.engine.call(req);
+    const main = () => { this.store.touch(); this.send({ t: 'changed', target: 'main', rev: res.rev }); };
+    const notify = () => {
+      if (!res.ok) return;
+      switch (req.cmd) {
+        case 'apply': {
+          const target = req.target ?? 'main';
+          if (target === 'main') return main();
+          this.live.landed(target, req.ops);
+          this.send({ t: 'changed', target, rev: res.rev });
+          return this.send({ t: 'drafts', drafts: this.drafts() }); // its op count changed
+        }
+        case 'undo': case 'redo': if (res.done) main(); return;
+        case 'draft_new': return this.sendDrafts();
+        case 'draft_accept': main(); this.closeDraft(req.id, 'The draft was accepted.'); return this.sendDrafts();
+        case 'draft_discard': this.closeDraft(req.id, 'The draft was discarded.'); return this.sendDrafts();
+        case 'load':
+          main(); this.sessions.clear(); this.talks.clear(); this.live.forgetAll();
+          this.agents.stopAll('Another document was loaded.');
+          return this.sendDrafts();
+      }
+    };
+    return { res, notify };
+  }
+
+  /** What a person's editor sees of a draft that is being written: see live.mjs. @param {any} req */
+  watch(req) {
+    const res = req && typeof req === 'object' ? this.live.answer(req) : null;
+    return res && { res, notify() {} };
+  }
+
+  /** @param {string} draft @param {any} what `{ run, ev }` or `{ run, prompt }` */
+  note(draft, what) {
+    if (what.ev?.k === 'progress') return;
+    const list = this.talks.get(draft) ?? [];
+    this.talks.set(draft, list);
+    list.push({ ...what, at: Date.now() });
+    if (list.length > MAX_TALK) list.splice(0, list.length - MAX_TALK);
+  }
+
+  /** @param {string} draft */
+  newSession(draft) {
+    const token = crypto.randomBytes(32).toString('base64url');
+    this.sessions.set(token, draft);
+    return token;
+  }
+
+  /** The start screen draws the thumbnail with this. */
+  picture() {
+    this.store.flush();
+    return { ...pictureOf(this.ask({ cmd: 'doc' }), this.ask({ cmd: 'resolve' })), key: this.entry.key };
+  }
+
+  /** Ends the runs. The document has to be saved before. @param {string} why */
+  async close(why) {
+    if (this.store.timer) clearTimeout(this.store.timer);
+    const stopped = this.agents.close(why);
+    this.sessions.clear();
+    this.live.forgetAll();
+    await stopped;
+  }
+}
+
+export const newDraftId = () => `d${crypto.randomBytes(4).toString('hex')}`;
+
+/** @param {any} doc @param {any} res */
+export const pictureOf = (doc, res) => ({ nodes: doc.nodes, tokens: doc.tokens, res: res.nodes });

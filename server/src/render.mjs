@@ -21,7 +21,9 @@ const HTML = '<!doctype html><meta charset="utf-8"><title>bloodfg</title><script
 const SCRIPT = `import { state } from '/js/store.js';
 import { Renderer } from '/js/render.js';
 import { buildTree } from '/js/tree.js';
-window.paintDesign = async ({ nodes, res, tiles }) => {
+import { imagesFrom } from '/js/images.js';
+window.paintDesign = async ({ nodes, res, tiles, images }) => {
+  imagesFrom(images);
   const d = { res, tree: buildTree(nodes), resById: new Map(res.map(n => [n.id, n])) };
   const out = [];
   for (const t of tiles) {
@@ -67,7 +69,7 @@ export function tilesFor(b) {
 }
 
 export class DesignRenderer {
-  /** @param {string} webDir @param {(id: string) => { type: string, body: Buffer } | null} [image] reads a picture of the document */
+  /** @param {string} webDir @param {(id: string, project: string) => { type: string, body: Buffer } | null} [image] reads a picture of a project */
   constructor(webDir, image = () => null) {
     this.webDir = webDir;
     this.image = image;
@@ -81,17 +83,17 @@ export class DesignRenderer {
   }
 
   /**
-   * @param {any[]} nodes of `doc` @param {any[]} res nodes of `resolve` @param {string} [id] default: the whole page
+   * @param {any[]} nodes of `doc` @param {any[]} res nodes of `resolve` @param {string} [id] default: the whole page @param {string} [project] whose pictures it uses
    * @returns {Promise<{ x: number, y: number, w: number, h: number, scale: number, png: string }[]>}
    */
-  render(nodes, res, id = '') {
-    const job = this.queue.then(() => this.work(nodes, res, id));
+  render(nodes, res, id = '', project = '') {
+    const job = this.queue.then(() => this.work(nodes, res, id, project));
     this.queue = job.catch(() => {});
     return job;
   }
 
-  /** @param {any[]} nodes @param {any[]} res @param {string} id */
-  async work(nodes, res, id) {
+  /** @param {any[]} nodes @param {any[]} res @param {string} id @param {string} project */
+  async work(nodes, res, id, project) {
     if (this.closed) throw new RenderError('The server is closing.');
     const list = id ? res.filter(n => n.id === id) : res.filter(n => !n.parent);
     if (!list.length) throw new RenderError(id ? `"${id}" is hidden, or inside something hidden, so there is nothing to see.` : 'The page is empty: there is nothing to see yet.');
@@ -105,7 +107,7 @@ export class DesignRenderer {
       const page = await this.page;
       let tiles = tilesFor(box);
       for (let round = 0; ; round++) {
-        const pngs = await page.paint({ nodes, res, tiles });
+        const pngs = await page.paint({ nodes, res, tiles, images: project ? `/p/${project}/assets/` : '/assets/' });
         const bytes = pngs.reduce((/** @type {number} */ a, /** @type {string} */ p) => a + p.length, 0);
         if (bytes <= MAX_BYTES) return tiles.map((t, i) => ({ ...t, png: pngs[i] }));
         if (round === 3) throw new RenderError('The picture is too large. Look at one section at a time with "id".');
@@ -213,7 +215,7 @@ class Page {
     const { url, method } = p.request;
     const at = url.startsWith(`${ORIGIN}/`) && method === 'GET' ? url.slice(ORIGIN.length) : '';
     const file = /^\/(js|fonts)\/[\w./-]+$/.test(at) ? resolveStatic(this.webDir, at) : null;
-    const picture = at.startsWith('/assets/') ? this.image(at.slice(8)) : null;
+    const [, project = '', id = ''] = at.match(/^(?:\/p\/(\w+))?\/assets\/(\w+)$/) ?? [], picture = id ? this.image(id, project) : null;
     (picture ? ok(picture.type, picture.body) : at === '/' ? ok('text/html', HTML) : at === '/page.js' ? ok('text/javascript', SCRIPT) : file ? ok(contentType(file), fs.readFileSync(file))
       : this.send('Fetch.failRequest', { requestId: p.requestId, errorReason: 'BlockedByClient' })).catch(() => {});
   }
@@ -234,7 +236,7 @@ class Page {
     return r.result.value;
   }
 
-  /** @param {{ nodes: any[], res: any[], tiles: any[] }} data @returns {Promise<string[]>} */
+  /** @param {{ nodes: any[], res: any[], tiles: any[], images: string }} data @returns {Promise<string[]>} */
   async paint(data) {
     // An argument, not source code: the document can never become part of the expression.
     const { result } = await this.send('Runtime.evaluate', { expression: 'window' });

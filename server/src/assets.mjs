@@ -1,4 +1,4 @@
-// The pictures of the document: files in data/assets, named after a hash of their content. Only
+// The pictures of a project: files in its assets folder, named after a hash of their content. Only
 // PNG, JPEG and WebP, recognized by their bytes and never by a name or a header.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -86,6 +86,16 @@ export class Assets {
     const i = this.images.get(id);
     try { return i ? { type: TYPES[i.ext], body: fs.readFileSync(path.join(this.dir, `${id}.${i.ext}`)) } : null; } catch { return null; }
   }
+}
+/** One image without reading the others, for a project that is not open. @param {string} projectDir @param {string} id @returns {{ type: string, body: Buffer } | null} */
+export function readImage(projectDir, id) {
+  if (!ID.test(id)) return null;
+  for (const ext of Object.keys(TYPES)) {
+    let body;
+    try { body = fs.readFileSync(path.join(projectDir, 'assets', `${id}.${ext}`)); } catch { continue; }
+    return sniff(body)?.ext === ext ? { type: TYPES[ext], body } : null;
+  }
+  return null;
 }
 const label = (/** @type {unknown} */ s) => (typeof s === 'string' ? s.replace(/[\p{C}]/gu, ' ').trim().slice(0, 120) : '') || 'image';
 

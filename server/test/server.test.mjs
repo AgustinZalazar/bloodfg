@@ -5,8 +5,6 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import WebSocket from 'ws';
 import { bearer, client, raw, serve, session, tmp } from './helpers.mjs';
-import { fakeEngine } from './fake-engine.mjs';
-import { startServer } from '../src/server.mjs';
 import { resolveStatic } from '../src/static.mjs';
 import { loadWasmEngine } from '../src/engine.mjs';
 
@@ -20,7 +18,7 @@ test('Host, Origin and cookie are checked on HTTP', async t => {
   assert.equal((await raw(app.port, { headers: { host: `localhost:${app.port}` } })).status, 200);
   const page = await raw(app.port, { headers: { host } });
   assert.match(page.headers['set-cookie'][0], /HttpOnly; SameSite=Strict/);
-  const post = headers => raw(app.port, { method: 'POST', path: '/api/engine', headers: { host, ...headers }, body: '{"cmd":"doc"}' });
+  const post = headers => raw(app.port, { method: 'POST', path: `/api/engine?p=${app.project}`, headers: { host, ...headers }, body: '{"cmd":"doc"}' });
   const { cookie } = app, origin = app.url;
   assert.equal((await post({ cookie })).status, 403, 'no Origin');
   assert.equal((await post({ cookie, origin: 'http://evil.example' })).status, 403);
@@ -65,7 +63,7 @@ test('a session token only reaches its own draft', async t => {
 test('static files cannot leave web/', async t => {
   const dir = tmp(), web = path.join(dir, 'web');
   fs.mkdirSync(web); fs.mkdirSync(path.join(dir, 'webx'));
-  for (const f of ['secret.txt', 'webx/s.txt', 'web/index.html', 'web/.env', 'web/ok.js']) fs.writeFileSync(path.join(dir, f), 'x');
+  for (const f of ['secret.txt', 'webx/s.txt', 'web/home.html', 'web/index.html', 'web/.env', 'web/ok.js']) fs.writeFileSync(path.join(dir, f), 'x');
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const app = await serve(t, { webDir: web });
   const get = async p => (await raw(app.port, { path: p, headers: { host: `127.0.0.1:${app.port}` } })).status;
@@ -76,9 +74,9 @@ test('static files cannot leave web/', async t => {
 });
 
 test('main is saved and comes back; drafts are not saved', async t => {
-  const dataDir = tmp(), file = path.join(dataDir, 'document.json');
+  const dataDir = tmp();
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
-  const one = await serve(t, { dataDir });
+  const one = await serve(t, { dataDir }), { file } = one;
   const c = await client(t, one);
   await c.cmd(create('kept'));
   assert.equal((await c.until(m => m.t === 'changed')).target, 'main');
@@ -86,12 +84,15 @@ test('main is saved and comes back; drafts are not saved', async t => {
   assert.equal(JSON.parse(fs.readFileSync(file)).nodes[0].id, 'kept', 'debounced save');
   await c.cmd(create('late'));
   await one.close();
-  assert.deepEqual(fs.readdirSync(dataDir), ['document.json']);
+  assert.deepEqual(fs.readdirSync(dataDir), ['projects']); assert.deepEqual(fs.readdirSync(path.dirname(file)).sort(), ['document.json', 'project.json']);
   const two = await serve(t, { dataDir });
   assert.deepEqual((await (await client(t, two)).cmd({ cmd: 'doc' })).nodes.map(n => n.id), ['kept', 'late']);
   await two.close();
   fs.writeFileSync(file, '{broken');
-  await assert.rejects(startServer({ port: 0, createEngine: fakeEngine, dataDir, adapters: [] }), /Cannot open the saved document/);
+  const three = await serve(t, { dataDir });
+  const { error } = await (await client(t, three)).cmd({ cmd: 'doc' });
+  assert.equal(error.code, 'project_damaged'); assert.match(error.message, /Cannot open the saved document/);
+  await three.close();
   assert.equal(fs.readFileSync(file, 'utf8'), '{broken', 'the file is left alone');
 });
 
