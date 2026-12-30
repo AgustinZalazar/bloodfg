@@ -1,0 +1,287 @@
+// Drives the editor in an installed Chrome or Edge, headless, with a temporary profile.
+// node web/test/browser.mjs [folder for screenshots]
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { testServer } from './dev-server.mjs';
+
+const shots = process.argv[2];
+const exe = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => fs.existsSync(p));
+if (!exe) { console.log('No Chrome or Edge found.'); process.exit(1); }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const started = [];
+const kill = c => { process.platform === 'win32' ? spawnSync('taskkill', ['/pid', String(c.pid), '/t', '/f']) : c.kill('SIGKILL'); };
+process.on('exit', () => started.forEach(s => kill(s.chrome)));
+setTimeout(() => { console.error('Too slow, giving up.'); process.exit(1); }, 80_000).unref();
+
+// One browser per page: a tab in the background neither paints nor takes screenshots.
+async function launch() {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'bloodfg-chrome-'));
+  const chrome = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--window-size=1400,1040', 'about:blank'], { stdio: 'ignore' });
+  started.push({ chrome, profile });
+  const file = path.join(profile, 'DevToolsActivePort');
+  for (;;) { // Chrome may still be writing it
+    try { const [port, rest] = fs.readFileSync(file, 'utf8').split('\n'); if (rest) return port; } catch { /* not yet */ }
+    await sleep(50);
+  }
+}
+
+const opened = {};
+async function openPage(url, name) {
+  const port = await launch();
+  const target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page');
+  const ws = new WebSocket(target.webSocketDebuggerUrl), waiting = new Map(), problems = [];
+  await new Promise(r => { ws.onopen = r; });
+  let n = 0;
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.id) { waiting.get(m.id)(m); waiting.delete(m.id); }
+    if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') problems.push(m.params.args.map(a => a.value).join(' '));
+  };
+  const send = (method, params = {}) => new Promise((r, bad) => { const id = ++n; waiting.set(id, r); ws.send(JSON.stringify({ id, method, params })); setTimeout(() => bad(new Error(`No answer: ${method} ${params.expression || params.type || ''}`)), 12_000).unref(); });
+  await send('Runtime.enable'); await send('Page.enable'); await send('Page.navigate', { url }); await sleep(300);
+  const js = async code => {
+    const r = await send('Runtime.evaluate', { expression: `(async () => { const S = await import('/js/store.js'); const { state } = S, doc = S.doc; ${code} })()`, awaitPromise: true, returnByValue: true });
+    if (r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description);
+    return r.result.result.value;
+  };
+  const until = async (code, what = code, ms = 5000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(30)) if (await js(`return !!(${code})`)) return; throw new Error(`Timed out: ${what}`); };
+  const MOD = { alt: 1, ctrl: 2, shift: 8 }, mods = l => l.reduce((a, m) => a | MOD[m], 0);
+  const mouse = (type, x, y, o = {}) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, ...o });
+  const page = opened[name] = {
+    send, js, until, problems,
+    async click(x, y, ...m) { const modifiers = mods(m); await mouse('mouseMoved', x, y, { button: 'none', buttons: 0, modifiers }); await mouse('mousePressed', x, y, { modifiers }); await mouse('mouseReleased', x, y, { modifiers }); await sleep(30); },
+    async dbl(x, y) { await page.click(x, y); await mouse('mousePressed', x, y, { clickCount: 2 }); await mouse('mouseReleased', x, y, { clickCount: 2 }); await sleep(40); },
+    async drag(x0, y0, x1, y1, { mod = [], hold } = {}) {
+      const modifiers = mods(mod);
+      await mouse('mouseMoved', x0, y0, { button: 'none', buttons: 0 }); await mouse('mousePressed', x0, y0, { modifiers });
+      for (let i = 1; i <= 8; i++) await mouse('mouseMoved', x0 + (x1 - x0) * i / 8, y0 + (y1 - y0) * i / 8, { modifiers });
+      if (hold) await hold();
+      await mouse('mouseReleased', x1, y1, { modifiers }); await sleep(80);
+    },
+    async key(key, ...m) {
+      const code = { z: 'KeyZ', d: 'KeyD', ' ': 'Space' }[key] || (key.length === 1 ? `Key${key.toUpperCase()}` : key);
+      const vk = { Escape: 27, Enter: 13, Delete: 46, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, F2: 113, Tab: 9 }[key] || key.toUpperCase().charCodeAt(0);
+      const o = { key, code, windowsVirtualKeyCode: vk, modifiers: mods(m) };
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', ...(key.length === 1 && !m.length ? { text: key } : {}), ...o });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', ...o }); await sleep(30);
+    },
+    type: text => send('Input.insertText', { text }),
+    wheel: (x, y, deltaX, deltaY, ...m) => send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX, deltaY, modifiers: mods(m) }),
+    /** Screen position of a world point. */
+    at: (x, y) => js(`const c = document.querySelector('#canvas').getBoundingClientRect(), v = state.viewport; return [${x} * v.z + v.x + c.left, ${y} * v.z + v.y + c.top]`),
+    /** Screen centre of an element. */
+    async on(selector) { const p = await js(`const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]`); assert.ok(p, `missing ${selector}`); return p; },
+    async press(selector) { await page.click(...await page.on(selector)); },
+    async button(text, inside = 'body') { const p = await js(`const b = [...document.querySelector(${JSON.stringify(inside)}).querySelectorAll('button')].find(b => b.offsetParent && b.textContent.trim().startsWith(${JSON.stringify(text)})); if (!b) return null; const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]`); assert.ok(p, `missing button ${text}`); await page.click(...p); },
+    async shot(name) { if (!shots) return; const r = await send('Page.captureScreenshot', { format: 'png' }); fs.mkdirSync(shots, { recursive: true }); fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(r.result.data, 'base64')); },
+    node: id => js(`return doc().tree.byId.get(${JSON.stringify(id)}) || null`),
+    main: id => js(`return state.docs.main.tree.byId.get(${JSON.stringify(id)}) || null`),
+    selected: () => js('return [...state.selection]'),
+    close: () => ws.close(),
+  };
+  await until('S.doc() && Array.isArray(state.providers)', 'document open', 10_000);
+  await js('await S.setViewport({ x: 120, y: 60, z: 1 })');
+  return page;
+}
+
+const groups = {
+  async editing() {
+    const server = await testServer(), p = await openPage(server.url, 'editing');
+    const same = async (id, want) => { const n = await p.node(id); for (const k in want) assert.equal(n[k], want[k], `${id}.${k}`); };
+    // create by dragging, snapped to nothing (Alt), then undo and redo
+    await p.key('r');
+    await p.drag(...await p.at(500, 40), ...await p.at(620, 120), { mod: ['alt'] });
+    await p.until('state.selection.size === 1');
+    const [rect] = await p.selected();
+    await same(rect, { type: 'rect', x: 500, y: 40, w: 120, h: 80, parent: '' });
+    await p.key('z', 'ctrl'); await p.until(`!doc().tree.byId.has('${rect}')`, 'undo create');
+    await p.key('z', 'ctrl', 'shift'); await p.until(`doc().tree.byId.has('${rect}')`, 'redo create');
+    // move: preview only until release, one op
+    const rev = await p.js('return doc().rev');
+    await p.drag(...await p.at(560, 80), ...await p.at(590, 200), { mod: ['alt'], hold: async () => { assert.equal(await p.js('return doc().rev'), rev); assert.ok(await p.js('return state.preview.size')); await p.shot('move'); } });
+    await p.until(`doc().rev > ${rev} && !state.preview.size`, 'move sent');
+    await same(rect, { x: 530, y: 160 });
+    assert.equal(await p.js('return doc().rev'), rev + 1);
+    // resize from the corner, then arrows
+    await p.drag(...await p.at(650, 240), ...await p.at(680, 300), { mod: [] , hold: () => p.shot('resize') });
+    const big = await p.node(rect); assert.ok(Math.abs(big.w - 150) <= 6 && Math.abs(big.h - 140) <= 6, JSON.stringify(big));
+    await p.key('ArrowRight'); await p.key('ArrowDown', 'shift');
+    await p.until(`doc().tree.byId.get('${rect}').x === 531 && doc().tree.byId.get('${rect}').y === 170`, 'arrows');
+    await p.key('z', 'ctrl'); await p.until(`doc().tree.byId.get('${rect}').x === 530 && doc().tree.byId.get('${rect}').y === 160`, 'both arrows are one step');
+    // snapping to another layer's edge
+    await p.drag(...await p.at(600, 200), ...await p.at(600, 204), { hold: async () => {} });
+    // duplicate, delete
+    await p.key('d', 'ctrl'); await p.until(`state.selection.size === 1 && !state.selection.has('${rect}')`);
+    await p.key('Delete'); await p.until('!state.selection.size');
+    // text: create, edit in place
+    await p.key('t'); await p.click(...await p.at(500, 420)); await p.type('Hola <b>tú</b>'); await p.shot('typing'); await p.key('Escape');
+    await p.until('state.selection.size === 1');
+    const [text] = await p.selected(); await same(text, { type: 'text', text: 'Hola <b>tú</b>', x: 500, y: 420, sizeW: 'hug' });
+    await p.dbl(...await p.at(520, 430)); await p.until('state.editing', 'editing'); await p.type('Otra cosa'); await p.key('Enter', 'ctrl');
+    await p.until(`doc().tree.byId.get('${text}').text === 'Otra cosa'`);
+    // copy, cut and paste
+    const clip = type => `document.dispatchEvent(new ClipboardEvent('${type}', { clipboardData: window.clip ||= new DataTransfer(), bubbles: true, cancelable: true }));`;
+    const count = await p.js('return doc().nodes.length');
+    await p.js(`S.select(['row']); document.querySelector('#canvas').focus(); ${clip('copy')} ${clip('paste')}`); await p.until(`doc().nodes.length === ${count + 7}`, 'pasted');
+    await p.until("!state.selection.has('row')"); const [copy] = await p.selected(); await same(copy, { parent: 'screen', x: 40, y: 136, layout: 'row' });
+    await p.js(clip('cut')); await p.until(`doc().nodes.length === ${count}`, 'cut');
+    await p.js(`S.select([], ''); window.clip = new DataTransfer(); window.clip.setData('text/plain', 'Solo <i>texto</i>'); ${clip('paste')}`); await p.until('S.selected()[0]?.text === "Solo <i>texto</i>"', 'plain text'); await p.key('Delete');
+    // go into frames; reorder inside auto-layout by dragging
+    await p.key('Escape'); await p.dbl(...await p.at(60, 140)); await p.until("state.scope === 'screen' && state.selection.has('row')", 'inside the frame');
+    await p.dbl(...await p.at(60, 150)); await p.until("state.selection.has('h0')", 'inside the row');
+    await p.drag(...await p.at(60, 150), ...await p.at(300, 150), { hold: () => p.shot('reorder') });
+    await p.until("doc().tree.kids.get('row').join() === 'h1,h2,h0'", 'reordered');
+    await p.key('ArrowLeft'); await p.until("doc().tree.kids.get('row').join() === 'h1,h0,h2'", 'arrows reorder');
+    // out of the auto-layout, onto the page
+    await p.drag(...await p.at(140, 150), ...await p.at(560, 520), { mod: ['alt'] });
+    await p.until("doc().tree.byId.get('h0').parent === ''", 'moved to the page');
+    await p.key('z', 'ctrl'); await p.until("doc().tree.byId.get('h0').parent === 'row'");
+    // Escape in the middle of a drag changes nothing
+    const before = await p.js('return doc().rev');
+    await p.drag(...await p.at(300, 520), ...await p.at(200, 420), { hold: () => p.key('Escape') });
+    assert.equal(await p.js('return doc().rev'), before);
+    // marquee and shift
+    await p.key('Escape'); await p.key('Escape'); await p.key('Escape');
+    await p.drag(...await p.at(450, 20), ...await p.at(760, 460)); assert.equal((await p.selected()).length, 2);
+    await p.click(...await p.at(600, 200), 'shift'); assert.equal((await p.selected()).length, 1);
+    // zoom keeps the point under the cursor
+    const [x, y] = await p.at(200, 200);
+    await p.wheel(x, y, 0, -100, 'ctrl'); await sleep(60);
+    const [x2, y2] = await p.at(200, 200); assert.ok(Math.hypot(x - x2, y - y2) < 0.01); assert.ok(await p.js('return state.viewport.z > 1.1'));
+    return [p, server];
+  },
+
+  async panels() {
+    const server = await testServer(), p = await openPage(server.url, 'panels');
+    const field = async (k, v) => { await p.press(`#props [data-k="${k}"]`); await p.js(`document.querySelector('#props [data-k="${k}"]').select()`); await p.type(v); await p.key('Enter'); };
+    const has = (id, k, v) => p.until(`doc().tree.byId.get('${id}').${k} === ${JSON.stringify(v)}`, `${id}.${k} = ${v}`);
+    await p.press('#layer-box'); await p.until("state.selection.has('box')");
+    await field('x', '40,5'); await has('box', 'x', 40.5);
+    await field('w', '220'); await has('box', 'w', 220);
+    await field('opacity', '50'); await has('box', 'opacity', 0.5);
+    await field('radius', '12'); await has('box', 'radius', 12);
+    // token as fill
+    await p.press('#props [data-k=fill]'); await p.shot('picker'); await p.button('vino', '.picker'); await has('box', 'fill', '$vino');
+    // tried colour: Escape throws it away, hex + Enter keeps it
+    await p.press('#props [data-k=fill]'); await p.type('#00aa00'); await p.until('state.preview.size'); await p.key('Escape');
+    await sleep(80); await has('box', 'fill', '$vino'); assert.equal(await p.js('return state.preview.size'), 0);
+    await p.press('#props [data-k=fill]'); await p.type('#00aa00'); await p.key('Enter'); await has('box', 'fill', '#00aa00');
+    // auto-layout
+    await p.press('#layer-row'); await p.until("state.selection.has('row')");
+    for (const [k, v] of [['gap', 20], ['padX', 16], ['padY', 8]]) { await field(k, String(v)); await has('row', k, v); }
+    await p.press('[data-k=justify-between]'); await has('row', 'justify', 'between');
+    await p.press('[data-k=align-end]'); await has('row', 'align', 'end');
+    await p.press('[data-k=sizeW-hug]'); await has('row', 'sizeW', 'hug');
+    await p.shot('layout');
+    const where = await p.js("return doc().resById.get('h2').x");
+    await p.press('[data-k=layout-none]'); await has('row', 'layout', 'none');
+    assert.equal(await p.js("return doc().resById.get('h2').x"), where, 'children stay in place');
+    // text
+    await p.press('#layer-title'); await p.until("state.selection.has('title')");
+    await field('fontSize', '32'); await has('title', 'fontSize', 32);
+    await p.press('[data-k=fontWeight]'); await p.button('Normal', '.menu'); await has('title', 'fontWeight', 400);
+    await p.press('[data-k=textAlign-center]'); await has('title', 'textAlign', 'center');
+    // several at once: mixed values and one change for all
+    await p.click(...await p.on('#layer-box'), 'ctrl'); await p.until('state.selection.size === 2');
+    assert.equal(await p.js('return document.querySelector("#props [data-k=x]").placeholder'), 'Varios');
+    await field('x', '30'); await has('title', 'x', 30); await has('box', 'x', 30); await p.shot('multi');
+    await p.key('Escape'); await p.key('z', 'ctrl'); await has('box', 'x', 40.5);
+    // rename, hide, reorder and reparent from the layers panel
+    await p.press('#layer-dot'); await p.press('#layer-dot .layer-name'); await p.until("document.querySelector('.rename')", 'renaming');
+    await p.type('Lacre'); await p.key('Enter'); await has('dot', 'name', 'Lacre');
+    await p.press('#layer-dot .see'); await has('dot', 'visible', false);
+    const [lx, ly] = await p.on('#layer-dot'), [, ty] = await p.on('#layer-title');
+    await p.drag(lx, ly, lx, ty + 9, { hold: () => p.shot('layer-drag') }); await p.until("doc().tree.kids.get('screen')[0] === 'dot'", 'dot at the bottom');
+    const [bx, by] = await p.on('#layer-box'), [, ry] = await p.on('#layer-row');
+    await p.drag(bx, by, bx, ry); await has('box', 'parent', 'row');
+    // tokens of the document
+    await p.key('Escape'); await p.key('Escape'); await p.js('S.select([], "")');
+    await p.press('[data-k=token-name]'); await p.type('acento'); await p.button('Elegir color', '#props'); await p.type('#123456'); await p.key('Enter');
+    await p.until("doc().tokens.acento === '#123456'"); await p.shot('tokens');
+    await p.press('[aria-label="Borrar el token vino"]'); await p.until("!document.querySelector('#toast').hidden", 'a token in use is refused'); await p.shot('error');
+    assert.ok(await p.js("return 'vino' in doc().tokens"));
+    // export
+    await p.js("S.select(['screen'])"); await p.press('#export'); await p.until("document.querySelector('dialog iframe')");
+    assert.equal(await p.js("return document.querySelector('dialog iframe').getAttribute('sandbox')"), '');
+    await sleep(300); await p.shot('export');
+    return [p, server];
+  },
+
+  async agent() {
+    const server = await testServer(), p = await openPage(server.url, 'agent');
+    const ask = async text => { await p.press('#agent .composer textarea'); await p.type(text); await p.key('Enter'); };
+    const quiet = () => p.until("state.view !== 'main' && !state.talks.get(state.view)?.run && state.talks.get(state.view)?.finished?.size", 'the agent ends', 15_000);
+    await p.shot('agent-start');
+    const rev = await p.js('return state.docs.main.rev');
+    await ask('Añade un aviso'); await quiet(); await p.until("doc().tree.byId.has('aviso') && state.diffs[state.view].added.length === 3");
+    assert.equal(await p.js('return state.docs.main.rev'), rev, 'main untouched'); assert.equal(await p.main('aviso'), null);
+    await p.js('(await import("/js/canvas.js")).fit()'); await sleep(80); await p.shot('draft-added');
+    // continue the same draft
+    const draft = await p.js('return state.view');
+    await ask('cambia el título'); await sleep(100); await quiet(); await p.until('state.diffs[state.view].removed.length === 1 && state.diffs[state.view].changed.length >= 1');
+    assert.equal(await p.js('return state.view'), draft); await p.js("document.querySelector('.changes').open = true"); await p.shot('draft-all');
+    assert.equal(await p.js('return window.pwned'), undefined); assert.equal(await p.js("return document.querySelectorAll('.log img').length"), 0);
+    // read only, and switching
+    await p.drag(...await p.at(500, 100), ...await p.at(560, 160)); assert.equal((await p.node('aviso')).x, 480);
+    await p.js("document.querySelector('#canvas').focus()"); await p.key('b'); await p.until("state.view === 'main'"); await p.shot('main-with-draft'); await p.key('b'); await p.until(`state.view === '${draft}'`);
+    await p.button('Aceptar', '#agent'); await p.until("state.view === 'main' && doc().tree.byId.has('aviso') && !doc().tree.byId.has('dot')", 'accepted');
+    await p.js("document.querySelector('#canvas').focus()"); await p.key('z', 'ctrl'); await p.until("!doc().tree.byId.has('aviso') && doc().tree.byId.has('dot')", 'one undo takes it all back');
+    // stop, then discard
+    await ask('lento'); await p.until("state.view !== 'main' && doc()?.nodes.length > 14", 'live drawing', 8000); await p.shot('working');
+    await p.button('Detener', '#agent'); await quiet(); assert.match(await p.js("return document.querySelector('.log').textContent"), /Detenido/);
+    await p.button('Descartar', '#agent'); await p.shot('discard'); await p.button('Descartar', '.ask'); await p.until("state.view === 'main' && !state.drafts.length", 'discarded');
+    // failure
+    await ask('falla'); await quiet(); assert.match(await p.js("return document.querySelector('.log').textContent"), /Límite de uso/); await p.shot('failed');
+    await p.button('Descartar', '#agent'); await p.button('Descartar', '.ask'); await p.until("state.view === 'main'");
+    // conflict: main loses what the draft changes
+    await ask('cambia'); await quiet(); await p.until('state.diffs[state.view]?.changed.length');
+    await p.js("await S.cmd({ cmd: 'apply', label: 'x', ops: [{ op: 'delete', id: 'title' }] })");
+    await p.until("!state.docs.main.tree.byId.has('title')"); const mainRev = await p.js('return state.docs.main.rev');
+    await p.button('Aceptar', '#agent'); await p.until("document.querySelector('.conflict')", 'conflict explained'); await p.shot('conflict');
+    assert.equal(await p.js('return state.docs.main.rev'), mainRev); assert.notEqual(await p.js('return state.view'), 'main');
+    return [p, server];
+  },
+
+  async states() {
+    const server = await testServer({ empty: true }), p = await openPage(server.url, 'states');
+    await p.shot('empty'); await p.press('#help'); await p.until("document.querySelector('dialog.help')"); await p.shot('help'); assert.ok(!(await p.js('return document.body.textContent')).includes('[object')); await p.key('Escape');
+    await p.js("state.providers = state.providers.map(x => ({ ...x, installed: false })); S.emit('providers')"); await p.shot('no-agents');
+    assert.match(await p.js("return document.querySelector('.setup').textContent"), /fake login.*otro login/); assert.ok(await p.js("return document.querySelector('.go').disabled"));
+    await server.close(); await p.until("state.status === 'offline'"); await sleep(100); await p.shot('offline');
+    const again = await testServer({ port: server.port });
+    await p.until("state.status === 'online' && doc().nodes.length > 5", 'reconnected by itself', 15_000);
+    // big document
+    const big = await testServer({ layers: 2000 }), q = await openPage(big.url);
+    const ms = await q.js(`const C = await import('/js/canvas.js'); C.fit(); const times = []; let last = performance.now();
+      for (let i = 0; i < 60; i++) { S.setViewport({ ...state.viewport, x: state.viewport.x + 3 }); await new Promise(requestAnimationFrame); const t = performance.now(); times.push(t - last); last = t; }
+      times.sort((a, b) => a - b); return [times[30], times[57]]`);
+    console.log(`  2000 layers in view, frame time: median ${ms[0].toFixed(1)} ms, p95 ${ms[1].toFixed(1)} ms`);
+    assert.ok(ms[1] < 40); await q.shot('big');
+    await q.close(); await big.close(); p.problems.push(...q.problems);
+    p.problems.splice(0, p.problems.length, ...p.problems.filter(x => !/WebSocket|Failed to/.test(x)));
+    return [p, again];
+  },
+};
+
+const only = process.argv[3];
+if (!only) { // each group in its own process: servers share one guard for their AI processes
+  const codes = await Promise.all(Object.keys(groups).map(g => new Promise(done => spawn(process.execPath, [process.argv[1], shots || '', g], { stdio: 'inherit' }).on('close', done))));
+  process.exit(codes.some(Boolean) ? 1 : 0);
+}
+await Promise.all(Object.entries(groups).filter(([n]) => !only || n === only).map(async ([name, run]) => {
+  try {
+    const [p, server] = await run();
+    assert.deepEqual(p.problems, [], 'errors in the page');
+    await p.close(); await server.close();
+    console.log(`ok   ${name}`);
+  } catch (e) { process.exitCode = 1; await opened[name]?.shot(`FAIL-${name}`).catch(() => {}); console.log(`FAIL ${name}: ${e.stack.split('\n').slice(0, 6).join("\n")}`); }
+}));
+for (const { chrome, profile } of started.splice(0)) {
+  kill(chrome); await sleep(150);
+  try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }); } catch { /* still closing */ }
+}
+process.exit();

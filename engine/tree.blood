@@ -1,0 +1,221 @@
+// The node tree. Every change goes through `Tree.exec`, which returns the exact inverse change:
+// undo, redo and the rollback of a failed apply are all "run the inverses backwards".
+namespace bloodfg
+
+/// "No slot": the page root as a parent, or a missing node.
+pub const NONE: u32 = 0xFFFF_FFFFu32
+
+pub struct Slot {
+    pub node: Node
+    pub parent: u32
+    pub kids: Vec<u32>
+}
+
+pub struct Token { pub name: str, pub value: str }
+
+pub struct Tree {
+    pub slots: Vec<Slot>
+    pub free: Vec<u32>
+    pub index: Map<str, u32>
+    pub roots: Vec<u32>
+    /// Sorted by name, so equal documents always print the same.
+    pub tokens: Vec<Token>
+    /// Bytes of ids, names and texts: what the memory limit counts.
+    pub bytes: u64
+}
+
+pub enum Prim {
+    Insert { node: Node, parent: str, at: u64 }
+    /// Only for a node without children.
+    Remove { id: str }
+    Change { node: Node }
+    Move { id: str, parent: str, at: u64 }
+    SetToken { name: str, value: Option<str> }
+    Nothing
+}
+
+pub fn Tree.new() -> Tree {
+    Tree { slots: [], free: [], index: Map.new(), roots: [], tokens: [], bytes: 0 }
+}
+
+pub fn Tree.find(t: Tree, id: str) -> Option<u32> { t.index.get_cloned_str(id) }
+
+pub fn Tree.count(t: Tree) -> u64 { t.index.len() }
+
+/// The id of a slot, `""` for the page root.
+pub fn Tree.id_of(t: Tree, s: u32) -> str {
+    if s == NONE { "" } else { t.slots[s.to_u64()].node.id.clone() }
+}
+
+pub fn Tree.kids_of(t: Tree, s: u32) -> view Vec<u32> {
+    if s == NONE { t.roots } else { t.slots[s.to_u64()].kids }
+}
+
+/// Position of a node among its siblings.
+pub fn Tree.place(t: Tree, s: u32) -> u64 {
+    t.kids_of(t.slots[s.to_u64()].parent).index_of(s) ?? 0
+}
+
+priv fn Tree.attach(mut t: Tree, s: u32, parent: u32, at: u64) {
+    t.slots[s.to_u64()].parent = parent
+    if parent == NONE {
+        let i = std.num.min(at, t.roots.len())
+        t.roots.insert(i, s) ?? ()
+    } else {
+        let p = parent.to_u64()
+        let i = std.num.min(at, t.slots[p].kids.len())
+        t.slots[p].kids.insert(i, s) ?? ()
+    }
+}
+
+priv fn Tree.detach(mut t: Tree, s: u32) -> u64 {
+    let parent = t.slots[s.to_u64()].parent
+    let at = t.place(s)
+    if parent == NONE {
+        let _ = t.roots.try_remove(at)
+    } else {
+        let _ = t.slots[parent.to_u64()].kids.try_remove(at)
+    }
+    at
+}
+
+/// Slot of a parent id; `""` is the page root.
+priv fn Tree.parent_slot(t: Tree, id: str) -> Option<u32> {
+    if id == "" { .Some(NONE) } else { t.find(id) }
+}
+
+/// Runs one change and returns its inverse. The callers validate first; a change that does not
+/// fit the tree does nothing instead of trapping.
+pub fn Tree.exec(mut t: Tree, move p: Prim) -> Prim {
+    match move p {
+        .Insert { node, parent, at } => {
+            let .Some(ps) = t.parent_slot(parent) else { return .Nothing }
+            if t.find(node.id).is_some() { return .Nothing }
+            let id = node.id.clone()
+            t.bytes += node.bytes()
+            let slot = Slot { node: move node, parent: ps, kids: [] }
+            let s: u32 = match t.free.try_pop() {
+                .Some(f) => {
+                    t.slots[f.to_u64()] = move slot
+                    f
+                }
+                .None => {
+                    t.slots.push(move slot)
+                    (t.slots.len() - 1).to_u32()
+                }
+            }
+            t.index.insert(id.clone(), s)
+            t.attach(s, ps, at)
+            .Remove { id: id }
+        }
+        .Remove { id } => {
+            let .Some(s) = t.find(id) else { return .Nothing }
+            if t.kids_of(s).len() > 0 { return .Nothing }
+            let parent = t.id_of(t.slots[s.to_u64()].parent)
+            let at = t.detach(s)
+            let _ = t.index.remove(id)
+            t.free.push(s)
+            let node = std.mem.replace(mut t.slots[s.to_u64()].node, Node { id: "", kind: .Rect, name: "" })
+            t.bytes -= node.bytes()
+            .Insert { node: move node, parent: parent, at: at }
+        }
+        .Change { node } => {
+            let .Some(s) = t.find(node.id) else { return .Nothing }
+            t.bytes += node.bytes()
+            let old = std.mem.replace(mut t.slots[s.to_u64()].node, move node)
+            t.bytes -= old.bytes()
+            .Change { node: move old }
+        }
+        .Move { id, parent, at } => {
+            let .Some(s) = t.find(id) else { return .Nothing }
+            let .Some(ps) = t.parent_slot(parent) else { return .Nothing }
+            if ps != NONE && t.inside(ps, s) { return .Nothing }
+            let old = t.id_of(t.slots[s.to_u64()].parent)
+            let was = t.detach(s)
+            t.attach(s, ps, at)
+            .Move { id: id, parent: old, at: was }
+        }
+        .SetToken { name, value } => {
+            let at: u64 = 0
+            while at < t.tokens.len() && t.tokens[at].name < name { at += 1 }
+            let old: Option<str> = .None
+            if at < t.tokens.len() && t.tokens[at].name == name {
+                if t.tokens.try_remove(at) is .Some(tok) { old = .Some(tok.value.clone()) }
+            }
+            if value is .Some(v) {
+                t.tokens.insert(at, Token { name: name.clone(), value: v.clone() }) ?? ()
+            }
+            .SetToken { name: name, value: old }
+        }
+        .Nothing => .Nothing
+    }
+}
+
+/// Runs a journal backwards and returns the journal that undoes that.
+pub fn Tree.rewind(mut t: Tree, move steps: Vec<Prim>) -> Vec<Prim> {
+    let back: Vec<Prim> = []
+    while steps.try_pop() is .Some(p) { back.push(t.exec(move p)) }
+    back
+}
+
+/// Whether `s` is `root` or one of its descendants.
+pub fn Tree.inside(t: Tree, s: u32, root: u32) -> bool {
+    let at = s
+    while at != NONE {
+        if at == root { return true }
+        at = t.slots[at.to_u64()].parent
+    }
+    false
+}
+
+/// 0 for the page root, 1 for a top-level node.
+pub fn Tree.depth(t: Tree, s: u32) -> u64 {
+    let n: u64 = 0
+    let at = s
+    while at != NONE {
+        n += 1
+        at = t.slots[at.to_u64()].parent
+    }
+    n
+}
+
+/// One entry of a walk: the slot and its distance from the start.
+@derive(Copy)
+pub struct Step { pub slot: u32, pub depth: u64 }
+
+/// `start` and its descendants, parents before children and siblings bottom to top.
+/// `NONE` walks the whole page (without an entry for the page itself).
+pub fn Tree.walk(t: Tree, start: u32) -> Vec<Step> {
+    let out: Vec<Step> = []
+    let stack: Vec<Step> = []
+    if start == NONE { push_kids(t, NONE, 0, mut stack) } else { stack.push(Step { slot: start, depth: 0 }) }
+    while stack.try_pop() is .Some(s) {
+        out.push(s)
+        push_kids(t, s.slot, s.depth + 1, mut stack)
+    }
+    out
+}
+
+priv fn push_kids(t: Tree, s: u32, depth: u64, mut stack: Vec<Step>) {
+    let kids = t.kids_of(s)
+    let i = kids.len()
+    while i > 0 {
+        i -= 1
+        stack.push(Step { slot: kids[i], depth: depth })
+    }
+}
+
+pub fn Tree.token(t: Tree, name: str) -> Option<str> {
+    let lo: u64 = 0
+    let hi = t.tokens.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if t.tokens[mid].name < name { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < t.tokens.len() && t.tokens[lo].name == name { .Some(t.tokens[lo].value.clone()) } else { .None }
+}
+
+/// A paint with its token replaced by the color.
+pub fn Tree.paint(t: Tree, p: str) -> str {
+    if p.starts_with("$$") { t.token(p[1..]) ?? "" } else { p.clone() }
+}

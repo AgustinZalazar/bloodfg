@@ -1,0 +1,292 @@
+// Auto-layout and the resolved tree. Boxes are kept in one flat list in paint order, so "children
+// first" is a backwards loop and "parents first" a forwards one: no recursion.
+//
+// Widths never depend on heights: all widths are settled first, then texts wrap, then heights.
+namespace bloodfg
+
+/// A visible node with its absolute geometry.
+pub struct Box {
+    pub slot: u32
+    /// Index of the parent in the list, or `NONE`.
+    pub parent: u32
+    /// Index right after the last descendant.
+    pub end: u64
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+    /// How the size really behaves; see `effective`.
+    pub size_w: Size
+    pub size_h: Size
+    /// Only for texts.
+    pub lines: Vec<Line> = []
+    pub opacity: f64 = 1.0
+    pub clip: Option<Clip> = .None
+}
+
+@derive(Copy)
+pub struct Clip { pub x: f64, pub y: f64, pub x2: f64, pub y2: f64 }
+
+/// The mode that applies: `hug` and `fill` act as `fixed` where they mean nothing, and a text with
+/// size 0 is automatic.
+priv fn effective(n: Node, s: Size, in_auto: bool, size: f64) -> Size {
+    match s {
+        .Hug => if n.kind == Kind.Text || n.layout != Layout.None { Size.Hug } else { Size.Fixed }
+        .Fill if in_auto => Size.Fill
+        .Fill | .Fixed => if n.kind == Kind.Text && size == 0.0 { Size.Hug } else { Size.Fixed }
+    }
+}
+
+priv fn Tree.node(t: Tree, b: Box) -> view Node from { t } { t.slots[b.slot.to_u64()].node }
+
+/// The visible nodes below `start` (or the whole page), without geometry.
+priv fn collect(t: Tree, start: u32) -> Vec<Box> {
+    let out: Vec<Box> = []
+    // The open branch: `open[d]` is the box at depth d.
+    let open: Vec<u64> = []
+    let skip: u64 = std.u64.MAX
+    for w in t.walk(start) {
+        if w.depth > skip { continue }
+        skip = std.u64.MAX
+        let n: view Node = t.slots[w.slot.to_u64()].node
+        if !n.visible {
+            skip = w.depth
+            continue
+        }
+        while open.len() > w.depth {
+            if open.try_pop() is .Some(b) { out[b].end = out.len() }
+        }
+        let parent: u32 = if w.depth == 0 { NONE } else { open[w.depth - 1].to_u32() }
+        let in_auto = parent != NONE && t.node(out[parent.to_u64()]).layout != Layout.None
+        open.push(out.len())
+        out.push(Box {
+            slot: w.slot
+            parent: parent
+            end: 0
+            size_w: effective(n, n.size_w, in_auto, n.w)
+            size_h: effective(n, n.size_h, in_auto, n.h)
+        })
+    }
+    while open.try_pop() is .Some(b) { out[b].end = out.len() }
+    out
+}
+
+/// Size of a node by its own content along one axis (`wide` = widths), given its children's sizes.
+priv fn content(t: Tree, all: Vec<Box>, i: u64, wide: bool) -> f64 {
+    let b: view Box = all[i]
+    let n = t.node(b)
+    if n.kind == Kind.Text {
+        return if wide { widest(b.lines) } else { b.lines.len().to_f64() * n.font_size * n.line_height }
+    }
+    let main = (n.layout == Layout.Row) == wide
+    let sum = 0.0
+    let most = 0.0
+    let count: u64 = 0
+    let c = i + 1
+    while c < b.end {
+        let size = if wide { all[c].w } else { all[c].h }
+        sum += size
+        most = std.f64.max(most, size)
+        count += 1
+        c = all[c].end
+    }
+    let pad = 2.0 * (if wide { n.pad_x } else { n.pad_y })
+    if !main { return most + pad }
+    let gaps = if count > 1 { (count - 1).to_f64() * n.gap } else { 0.0 }
+    sum + gaps + pad
+}
+
+/// Settles one axis: natural sizes from the leaves up, then `fill` from the top down.
+priv fn solve(t: Tree, mut all: Vec<Box>, wide: bool) {
+    let i = all.len()
+    while i > 0 {
+        i -= 1
+        let n = t.node(all[i])
+        let mode = if wide { all[i].size_w } else { all[i].size_h }
+        let natural = mode != Size.Fixed && (n.kind == Kind.Text || n.layout != Layout.None)
+        let size = if natural { content(t, all, i, wide) } else if wide { n.w } else { n.h }
+        if wide { all[i].w = size } else { all[i].h = size }
+    }
+    for p in 0..all.len() {
+        let n = t.node(all[p])
+        if n.layout == Layout.None { continue }
+        let main = (n.layout == Layout.Row) == wide
+        let mode = if wide { all[p].size_w } else { all[p].size_h }
+        // A parent that hugs along this axis already added up its children as they are.
+        if main && mode == Size.Hug { continue }
+        let inner = if wide { all[p].w - 2.0 * n.pad_x } else { all[p].h - 2.0 * n.pad_y }
+        let end = all[p].end
+        let share = inner
+        if main {
+            let fills: u64 = 0
+            let count: u64 = 0
+            let c = p + 1
+            while c < end {
+                count += 1
+                if (if wide { all[c].size_w } else { all[c].size_h }) == Size.Fill { fills += 1 }
+                else { share -= if wide { all[c].w } else { all[c].h } }
+                c = all[c].end
+            }
+            if fills == 0 { continue }
+            share = (share - (count - 1).to_f64() * n.gap) / fills.to_f64()
+        }
+        share = std.f64.max(share, 0.0)
+        let c = p + 1
+        while c < end {
+            if wide {
+                if all[c].size_w == Size.Fill { all[c].w = share }
+            } else if all[c].size_h == Size.Fill { all[c].h = share }
+            c = all[c].end
+        }
+    }
+}
+
+/// Distance from the start for an alignment with `free` space left (negative when overflowing).
+priv fn lead(a: Align, free: f64) -> f64 {
+    match a { .Center => free / 2.0, .End => free, .Start | .Between => 0.0 }
+}
+
+priv fn place_children(t: Tree, mut all: Vec<Box>, p: u64) {
+    let n = t.node(all[p])
+    let end = all[p].end
+    let ox = all[p].x
+    let oy = all[p].y
+    let c = p + 1
+    if n.layout == Layout.None {
+        while c < end {
+            let k = t.node(all[c])
+            all[c].x = ox + k.x
+            all[c].y = oy + k.y
+            c = all[c].end
+        }
+        return
+    }
+    let row = n.layout == Layout.Row
+    let count: u64 = 0
+    let used = 0.0
+    while c < end {
+        count += 1
+        used += if row { all[c].w } else { all[c].h }
+        c = all[c].end
+    }
+    if count == 0 { return }
+    let gap = n.gap
+    let inner_w = all[p].w - 2.0 * n.pad_x
+    let inner_h = all[p].h - 2.0 * n.pad_y
+    let free = (if row { inner_w } else { inner_h }) - used - (count - 1).to_f64() * gap
+    if n.justify == Align.Between && count > 1 && free > 0.0 { gap += free / (count - 1).to_f64() }
+    let at = lead(n.justify, free)
+    c = p + 1
+    while c < end {
+        if row {
+            all[c].x = ox + n.pad_x + at
+            all[c].y = oy + n.pad_y + lead(n.align, inner_h - all[c].h)
+            at += all[c].w + gap
+        } else {
+            all[c].x = ox + n.pad_x + lead(n.align, inner_w - all[c].w)
+            all[c].y = oy + n.pad_y + at
+            at += all[c].h + gap
+        }
+        c = all[c].end
+    }
+}
+
+/// Resolves the page (`NONE`) or one node, which is then placed at 0,0.
+pub fn resolve(t: Tree, start: u32) -> Vec<Box> {
+    let all = collect(t, start)
+    for i in 0..all.len() {
+        let n = t.node(all[i])
+        if n.kind == Kind.Text { all[i].lines = break_lines(n, .None) }
+    }
+    solve(t, mut all, true)
+    for i in 0..all.len() {
+        let n = t.node(all[i])
+        if n.kind == Kind.Text && all[i].size_w != Size.Hug && widest(all[i].lines) > all[i].w {
+            all[i].lines = break_lines(n, .Some(all[i].w))
+        }
+    }
+    solve(t, mut all, false)
+    for i in 0..all.len() {
+        let n = t.node(all[i])
+        let own = n.opacity
+        if all[i].parent == NONE {
+            if start == NONE {
+                all[i].x = n.x
+                all[i].y = n.y
+            }
+            all[i].opacity = own
+        } else {
+            let p = all[i].parent.to_u64()
+            all[i].opacity = own * all[p].opacity
+            all[i].clip = inner_clip(t.node(all[p]), all[p])
+        }
+        place_children(t, mut all, i)
+    }
+    all
+}
+
+/// The clip that a parent passes to its children.
+priv fn inner_clip(n: Node, b: Box) -> Option<Clip> {
+    if !n.clip { return b.clip }
+    let own = Clip { x: b.x, y: b.y, x2: b.x + b.w, y2: b.y + b.h }
+    let .Some(up) = b.clip else { return .Some(own) }
+    let x = std.f64.max(own.x, up.x)
+    let y = std.f64.max(own.y, up.y)
+    .Some(Clip { x: x, y: y, x2: std.f64.max(x, std.f64.min(own.x2, up.x2)), y2: std.f64.max(y, std.f64.min(own.y2, up.y2)) })
+}
+
+/// Thousandths of a pixel are enough and keep 0.1 + 0.2 out of the output.
+priv fn rounded(x: f64) -> f64 { std.f64.round(x * 1000.0) / 1000.0 }
+
+priv fn put_px(mut o: std.bytes.Bytes, key: str, x: f64) { put_f64(mut o, key, rounded(x)) }
+
+pub fn put_resolved(t: Tree, mut o: std.bytes.Bytes) {
+    let all = resolve(t, NONE)
+    for b in all {
+        let n = t.node(b)
+        put_sep(mut o)
+        o.push_byte('{')
+        put_str(mut o, "id", n.id)
+        put_str(mut o, "parent", t.id_of(t.slots[b.slot.to_u64()].parent))
+        put_str(mut o, "type", n.kind.text())
+        put_str(mut o, "name", n.name)
+        put_px(mut o, "x", b.x)
+        put_px(mut o, "y", b.y)
+        put_px(mut o, "w", b.w)
+        put_px(mut o, "h", b.h)
+        put_str(mut o, "fill", t.paint(n.fill))
+        put_str(mut o, "stroke", t.paint(n.stroke))
+        put_f64(mut o, "strokeW", n.stroke_w)
+        put_f64(mut o, "radius", n.radius)
+        put_f64(mut o, "opacity", std.f64.round(b.opacity * 1000000.0) / 1000000.0)
+        put_key(mut o, "clipRect")
+        if b.clip is .Some(c) {
+            o.push_byte('[')
+            for v in [c.x, c.y, c.x2 - c.x, c.y2 - c.y] {
+                put_sep(mut o)
+                put_num(mut o, rounded(v))
+            }
+            o.push_byte(']')
+        } else { o.push_str("null") }
+        if n.kind == Kind.Text { put_lines(n, b, mut o) }
+        o.push_byte('}')
+    }
+}
+
+priv fn put_lines(n: Node, b: Box, mut o: std.bytes.Bytes) {
+    put_key(mut o, "lines")
+    o.push_byte('[')
+    let y = b.y + first_baseline(n)
+    for l in b.lines {
+        put_sep(mut o)
+        o.push_byte('{')
+        put_str(mut o, "text", l.text)
+        put_px(mut o, "x", b.x + lead(n.text_align, b.w - l.w))
+        put_px(mut o, "y", y)
+        o.push_byte('}')
+        y += n.font_size * n.line_height
+    }
+    o.push_byte(']')
+    put_f64(mut o, "fontSize", n.font_size)
+    put_f64(mut o, "fontWeight", n.font_weight)
+}

@@ -1,0 +1,101 @@
+// Small DOM helpers. Text always goes in as text nodes, never as HTML.
+
+export function el(tag, props = {}, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else if (k === 'class') node.className = v;
+    else if (k in node && !k.startsWith('aria') && k !== 'role' && k !== 'list') node[k] = v;
+    else node.setAttribute(k, v === true ? '' : v);
+  }
+  node.append(...kids.flat(Infinity).filter(k => k !== null && k !== undefined && k !== false));
+  return node;
+}
+
+const ICONS = {
+  select: 'M3.5 2.5l9 4.6-4 1.3-1.6 4z',
+  frame: 'M4.5 1.5v13M11.5 1.5v13M1.5 4.5h13M1.5 11.5h13',
+  rect: 'M2.5 3.5h11v9h-11z',
+  ellipse: 'M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11z',
+  text: 'M3 4.5v-2h10v2M8 2.5v11M6 13.5h4',
+  undo: 'M5.5 3L2.5 6l3 3M2.5 6h7a4 4 0 0 1 0 8H6',
+  redo: 'M10.5 3l3 3-3 3M13.5 6h-7a4 4 0 0 0 0 8H10',
+  eye: 'M1.5 8S4 3.8 8 3.8 14.500 8 14.500 8 12 12.200 8 12.200 1.500 8 1.500 8zM8 6.200a1.800 1.800 0 1 0 0 3.600a1.800 1.800 0 1 0 0-3.600z',
+  hidden: 'M1.500 6.500C3 8.700 5.300 10 8 10s5-1.300 6.500-3.500M4 9l-1.300 2M8 10v2.500M12 9l1.300 2',
+  open: 'M4.500 6.500L8 10l3.500-3.500',
+  closed: 'M6.500 4.500L10 8l-3.500 3.500',
+  close: 'M4 4l8 8M12 4l-8 8',
+  row: 'M2 2v12M14 2v12M5 5.500h2.500v5H5zM9 5.500h2v5H9z',
+  col: 'M2 2h12M2 14h12M5.500 5h5v2.500h-5zM5.500 9h5v2h-5z',
+  plus: 'M8 3v10M3 8h10',
+  send: 'M8 13.500v-11M3.500 7L8 2.500 12.500 7',
+  stop: 'M4 4h8v8H4z',
+  help: 'M6 6a2 2 0 1 1 3 1.700c-.7.4-1 .8-1 1.600M8 11.500v.6',
+  panels: 'M1.500 3h13v10h-13zM5.500 3v10M10.500 3v10',
+};
+export function icon(name) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path');
+  svg.setAttribute('viewBox', '0 0 16 16'); svg.setAttribute('class', 'icon'); svg.setAttribute('aria-hidden', 'true');
+  path.setAttribute('d', ICONS[name]);
+  svg.append(path);
+  return svg;
+}
+export const iconFor = n => (n.type === 'frame' && n.layout !== 'none' ? n.layout : n.type);
+
+export const TYPE = { frame: 'Marco', rect: 'Rectángulo', ellipse: 'Elipse', text: 'Texto' };
+export const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+// ---------- popovers ----------
+let current = null;
+export function closePopover(refocus = false, escaped = false) {
+  if (!current) return false;
+  const { node, anchor, onClose } = current;
+  current = null;
+  node.remove();
+  anchor.setAttribute('aria-expanded', 'false');
+  if (refocus) anchor.focus();
+  onClose?.(escaped);
+  return true;
+}
+export const popoverOpen = () => !!current;
+
+export function popover(anchor, node, { onClose, align = 'start' } = {}) {
+  const same = current?.anchor === anchor;
+  closePopover();
+  if (same) return false;
+  node.classList.add('popover');
+  document.body.append(node);
+  const a = anchor.getBoundingClientRect(), w = node.offsetWidth, h = node.offsetHeight;
+  const left = align === 'end' ? a.right - w : a.left;
+  const below = a.bottom + 4 + h <= innerHeight || a.top - 4 - h < 0;
+  node.style.left = `${Math.max(8, Math.min(left, innerWidth - w - 8))}px`;
+  node.style.top = `${Math.max(8, Math.min(below ? a.bottom + 4 : a.top - 4 - h, innerHeight - h - 8))}px`;
+  anchor.setAttribute('aria-expanded', 'true');
+  current = { node, anchor, onClose };
+  return true;
+}
+addEventListener('pointerdown', e => {
+  if (current && !current.node.contains(e.target) && !current.anchor.contains(e.target)) closePopover();
+}, true);
+addEventListener('keydown', e => {
+  if (e.key === 'Escape' && current) { e.stopPropagation(); e.preventDefault(); closePopover(true, true); }
+}, true);
+
+/** Menu of choices. items: {label, hint?, checked?, disabled?, run}. */
+export function menu(anchor, items, opts) {
+  const checks = items.some(i => 'checked' in i);
+  const node = el('div', { class: 'menu', role: 'menu' }, items.map(i => i === '-' ? el('hr') : el('button', {
+    type: 'button', role: checks ? 'menuitemradio' : 'menuitem', tabindex: -1, disabled: i.disabled,
+    'aria-checked': checks ? String(!!i.checked) : null,
+    onclick() { closePopover(true); i.run(); },
+  }, el('span', {}, i.label), i.hint && el('kbd', {}, i.hint))));
+  node.addEventListener('keydown', e => {
+    const list = [...node.querySelectorAll('button:not(:disabled)')], at = list.indexOf(document.activeElement);
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[e.key];
+    if (to !== undefined) { e.preventDefault(); list.at(to % list.length)?.focus(); }
+    if (e.key === 'Tab') { e.preventDefault(); closePopover(true); }
+  });
+  if (popover(anchor, node, opts)) (node.querySelector('[aria-checked=true]') || node.querySelector('button:not(:disabled)'))?.focus();
+}

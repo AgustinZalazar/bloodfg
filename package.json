@@ -1,0 +1,17 @@
+{
+  "name": "bloodfg",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server/src/main.mjs",
+    "test": "node --test --test-timeout=60000 \"server/test/*.test.mjs\" \"web/test/*.test.mjs\"",
+    "mcp-config": "node --no-warnings server/src/mcp-config.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "ws": "^8.23.4",
+    "zod": "^4.6.7"
+  }
+}

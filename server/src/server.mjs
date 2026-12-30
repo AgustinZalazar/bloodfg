@@ -1,0 +1,262 @@
+// The local server: web files, the engine over HTTP and WebSocket, and the AI runs.
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
+import { EngineHost, fail, loadWasmEngine } from './engine.mjs';
+import { Store } from './store.mjs';
+import { contentType, resolveStatic } from './static.mjs';
+import { AgentManager } from './agents.mjs';
+import { loadAdapters } from './adapters.mjs';
+
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const MAX_BROWSER = 64 * 1024 * 1024;
+const MAX_AGENT = 8 * 1024 * 1024;
+/** What a draft-bound token may do, and the field that names the draft in each command. @type {Record<string, 'target' | 'id'>} */
+const AGENT_COMMANDS = { apply: 'target', doc: 'target', resolve: 'target', export_html: 'target', draft_diff: 'id' };
+
+/**
+ * @param {object} [o]
+ * @param {number} [o.port] 0 picks a free one
+ * @param {string} [o.dataDir]
+ * @param {string} [o.webDir]
+ * @param {() => import('./engine.mjs').RawEngine} [o.createEngine] tests only; the default is engine/dist/engine.wasm
+ * @param {import('./adapters.mjs').Adapter[]} [o.adapters]
+ * @param {number} [o.runTimeoutMs]
+ */
+export async function startServer(o = {}) {
+  const webDir = o.webDir ?? path.join(ROOT, 'web');
+  const dataDir = o.dataDir ?? path.join(ROOT, 'data');
+  const createEngine = o.createEngine ?? await loadWasmEngine(path.join(ROOT, 'engine/dist/engine.wasm'));
+
+  const browserToken = crypto.randomBytes(32).toString('base64url');
+  /** Agent token -> the only draft it may touch. @type {Map<string, string>} */
+  const sessions = new Map();
+  let port = o.port ?? 4317;
+  const cookieName = () => `bloodfg_${port}`; // cookies ignore the port, so two servers must not share a name
+
+  let ready = false;
+
+  // ---- engine -------------------------------------------------------------------------
+  const engine = new EngineHost(createEngine, message => {
+    if (!ready) return; // opening the saved document: startServer reports it
+    console.error(message);
+    sessions.clear();
+    agents.stopAll('The engine crashed and the draft was lost.');
+    broadcast({ t: 'error', error: { code: 'engine_crash', message } });
+    broadcast({ t: 'changed', target: 'main', rev: engine.call({ cmd: 'doc' }).rev ?? 0 });
+    sendDrafts();
+  });
+  const store = new Store(dataDir, engine);
+  store.open();
+
+  function sendDrafts() {
+    const res = engine.call({ cmd: 'draft_list' });
+    if (res.ok) broadcast({ t: 'drafts', drafts: res.drafts });
+  }
+
+  /** @param {string} draft @param {string} why */
+  function closeDraft(draft, why) {
+    for (const [token, d] of sessions) if (d === draft) sessions.delete(token);
+    agents.forget(draft, why);
+  }
+
+  /** Runs a command and returns its response plus the notices to send after it. @param {any} req */
+  function run(req) {
+    if (!req || typeof req !== 'object' || Array.isArray(req) || typeof req.cmd !== 'string') {
+      return { res: fail('bad_request', 'Send a JSON object with a "cmd" string.'), notify() {} };
+    }
+    const res = engine.call(req);
+    const main = () => { store.touch(); broadcast({ t: 'changed', target: 'main', rev: res.rev }); };
+    const notify = () => {
+      if (!res.ok) return;
+      switch (req.cmd) {
+        case 'apply': {
+          const target = req.target ?? 'main';
+          if (target === 'main') return main();
+          broadcast({ t: 'changed', target, rev: res.rev });
+          return sendDrafts(); // its op count changed
+        }
+        case 'undo': case 'redo': if (res.done) main(); return;
+        case 'draft_new': return sendDrafts();
+        case 'draft_accept': main(); closeDraft(req.id, 'The draft was accepted.'); return sendDrafts();
+        case 'draft_discard': closeDraft(req.id, 'The draft was discarded.'); return sendDrafts();
+        case 'load':
+          main(); sessions.clear();
+          agents.stopAll('Another document was loaded.');
+          return sendDrafts();
+      }
+    };
+    return { res, notify };
+  }
+
+  // ---- access checks ------------------------------------------------------------------
+  const hosts = () => [`127.0.0.1:${port}`, `localhost:${port}`];
+  const goodHost = (/** @type {http.IncomingMessage} */ r) => hosts().includes((r.headers.host ?? '').toLowerCase());
+  const goodOrigin = (/** @type {http.IncomingMessage} */ r) => hosts().some(h => r.headers.origin === `http://${h}`);
+  const goodCookie = (/** @type {http.IncomingMessage} */ r) => (r.headers.cookie ?? '').split(';').some(c => {
+    const [k, v = ''] = c.trim().split('=');
+    return k === cookieName() && same(v, browserToken);
+  });
+
+  // ---- HTTP ---------------------------------------------------------------------------
+  const server = http.createServer(async (req, res) => {
+    /** @param {number} status @param {any} body */
+    const json = (status, body) => {
+      if (res.headersSent) return;
+      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      res.end(JSON.stringify(body));
+    };
+    try {
+      if (!goodHost(req)) return json(403, fail('forbidden', 'Unexpected Host header.'));
+      const url = (req.url ?? '/').split('?')[0];
+      if (req.method === 'POST') return await post(req, url, json);
+      if (req.method !== 'GET' && req.method !== 'HEAD') return json(405, fail('bad_request', 'Method not allowed.'));
+      const file = resolveStatic(webDir, url);
+      if (!file) return json(404, fail('not_found', 'Not found.'));
+      const body = fs.readFileSync(file);
+      const type = contentType(file);
+      /** @type {Record<string, string>} */
+      const headers = {
+        'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+        'cross-origin-resource-policy': 'same-origin', 'referrer-policy': 'no-referrer',
+      };
+      if (type.startsWith('text/html')) {
+        headers['set-cookie'] = `${cookieName()}=${browserToken}; Path=/; HttpOnly; SameSite=Strict`;
+        headers['content-security-policy'] = "frame-ancestors 'none'";
+      }
+      res.writeHead(200, headers);
+      res.end(req.method === 'HEAD' ? undefined : body);
+    } catch (e) {
+      const status = /** @type {any} */ (e).status;
+      if (!status) console.error(e);
+      json(status ?? 500, fail(status ? 'bad_request' : 'internal', status ? /** @type {Error} */ (e).message : 'Internal server error.'));
+    }
+  });
+
+  /** @param {http.IncomingMessage} req @param {string} url @param {(status: number, body: any) => void} json */
+  async function post(req, url, json) {
+    const auth = req.headers.authorization;
+    // A browser always sends Origin with a POST. A CLI does not, but then it must hold a session token.
+    if (req.headers.origin !== undefined ? !goodOrigin(req) : !auth) return json(403, fail('forbidden', 'Unexpected Origin header.'));
+    const draft = auth === undefined ? null : sessions.get(auth.replace(/^Bearer /i, ''));
+    if (auth === undefined ? !goodCookie(req) : !draft) {
+      return json(401, fail('unauthorized', auth ? 'This bloodfg session has ended (its draft was closed, the run finished or the server restarted).' : 'Open the editor page again to get a new session.'));
+    }
+    if (url === '/api/engine') {
+      const body = await readJson(req, draft ? MAX_AGENT : MAX_BROWSER);
+      if (draft) {
+        const field = Object.hasOwn(AGENT_COMMANDS, body?.cmd) ? AGENT_COMMANDS[body.cmd] : null;
+        if (!field) return json(403, fail('forbidden', `An agent session may only use: ${Object.keys(AGENT_COMMANDS).join(', ')}.`));
+        if (body[field] !== draft) return json(403, fail('forbidden', `This session may only work on draft "${draft}": set "${field}" to it.`));
+      }
+      const { res, notify } = run(body);
+      json(200, res);
+      return notify();
+    }
+    // Used by `npm run mcp-config`: a draft and a token for an AI the user connects by hand.
+    if (url === '/api/mcp-session' && !draft) {
+      const { res, notify } = run({ cmd: 'draft_new', id: newDraftId(), label: 'External AI' });
+      if (!res.ok) return json(200, res);
+      json(200, { ok: true, draft: res.id, token: newSession(res.id) });
+      return notify();
+    }
+    json(404, fail('not_found', 'Not found.'));
+  }
+
+  const newDraftId = () => `d${crypto.randomBytes(4).toString('hex')}`;
+  /** @param {string} draft */
+  function newSession(draft) {
+    const token = crypto.randomBytes(32).toString('base64url');
+    sessions.set(token, draft);
+    return token;
+  }
+
+  // ---- WebSocket ----------------------------------------------------------------------
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_BROWSER });
+  /** @param {any} msg */
+  function broadcast(msg) {
+    const text = JSON.stringify(msg);
+    for (const c of wss.clients) if (c.readyState === c.OPEN) c.send(text);
+  }
+  server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => {});
+    const status = !goodHost(req) || !goodOrigin(req) ? '403 Forbidden' : !goodCookie(req) ? '401 Unauthorized' : (req.url ?? '').split('?')[0] !== '/ws' ? '404 Not Found' : '';
+    if (status) return socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
+    wss.handleUpgrade(req, socket, head, ws => {
+      ws.on('error', () => {});
+      ws.on('message', async data => {
+        let m;
+        try { m = JSON.parse(String(data)); } catch { m = null; }
+        const reply = (/** @type {any} */ res) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ t: 'res', rid: m?.rid ?? null, res })); };
+        try {
+          switch (m?.t) {
+            case 'cmd': { const { res, notify } = run(m.req); reply(res); return notify(); }
+            case 'agents': return reply({ ok: true, providers: await agents.providers() });
+            case 'agent_run': { const { res, begin } = await agents.run(m); reply(res); return begin?.(); }
+            case 'agent_stop': return reply(agents.stop(m.run));
+            default: return reply(fail('bad_request', 'Unknown message. "t" must be cmd, agents, agent_run or agent_stop.'));
+          }
+        } catch (e) {
+          console.error(e);
+          reply(fail('internal', 'Internal server error.'));
+        }
+      });
+    });
+  });
+
+  // ---- AI runs ------------------------------------------------------------------------
+  const agents = new AgentManager({
+    adapters: o.adapters ?? await loadAdapters(),
+    timeoutMs: o.runTimeoutMs ?? 15 * 60_000,
+    url: () => `http://127.0.0.1:${port}`,
+    openSession: newSession,
+    closeSession: token => { sessions.delete(token); },
+    hasDraft: id => engine.call({ cmd: 'draft_list' }).drafts?.some((/** @type {any} */ d) => d.id === id) ?? false,
+    newDraft: label => { const { res, notify } = run({ cmd: 'draft_new', id: newDraftId(), label }); notify(); return res; },
+    emit: (run, draft, ev) => broadcast({ t: 'agent', run, draft, ev }),
+  });
+
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', () => resolve(undefined));
+  });
+  ready = true;
+  port = /** @type {import('node:net').AddressInfo} */ (server.address()).port;
+
+  let closed = false;
+  return {
+    port,
+    url: `http://127.0.0.1:${port}`,
+    /** Stops the runs, saves and closes. */
+    async close() {
+      if (closed) return;
+      closed = true;
+      agents.close();
+      store.flush();
+      for (const c of wss.clients) c.terminate();
+      server.closeAllConnections();
+      await new Promise(r => server.close(r));
+    },
+  };
+}
+
+/** @param {string} a @param {string} b */
+function same(a, b) {
+  const x = Buffer.from(a), y = Buffer.from(b);
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+/** @param {http.IncomingMessage} req @param {number} max */
+async function readJson(req, max) {
+  const chunks = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > max) throw Object.assign(new Error(`The request is larger than ${max} bytes.`), { status: 413 });
+    chunks.push(c);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw Object.assign(new Error('The body is not valid JSON.'), { status: 400 }); }
+}

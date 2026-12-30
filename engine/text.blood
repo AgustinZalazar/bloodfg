@@ -1,0 +1,128 @@
+// Text measurement and line breaking with the advance widths of Arial (tables in widths.blood).
+namespace bloodfg
+
+/// Arial's ascent and descent, in em. The baseline sits where a browser puts it: the font box
+/// centered in the line box.
+const ASCENT: f64 = 0.905273
+const DESCENT: f64 = 0.211914
+
+/// A break only happens past this excess, so rounding never wraps a text that fits exactly.
+const SLACK: f64 = 0.01
+
+pub struct Line { pub text: str, pub w: f64 }
+
+/// Advance of a character in 1/2048 em. Characters Arial lacks get the width a fallback font
+/// usually has: one em for CJK and emoji, the width of a digit for the rest.
+priv fn advance(c: u32, bold: bool) -> u64 {
+    let i: u32 = if c >= 0x20 && c < 0x530 { c - 0x20 }
+        else if c >= 0x2010 && c < 0x2050 { c - 0x2010 + 1296 }
+        else if c >= 0x20A0 && c < 0x20C0 { c - 0x20A0 + 1360 }
+        else if c >= 0x2100 && c < 0x2130 { c - 0x2100 + 1392 }
+        else if c >= 0x2190 && c < 0x21A0 { c - 0x2190 + 1440 }
+        else { 1456 }
+    if i < 1456 {
+        let k = i.to_u64()
+        return if bold { BOLD[k].to_u64() } else { REGULAR[k].to_u64() }
+    }
+    if c < 0x20 || (c >= 0x200B && c <= 0x200F) || (c >= 0xFE00 && c <= 0xFE0F) || c == 0xFEFF { return 0 }
+    if c >= 0x2E80 { 2048 } else { 1139 }
+}
+
+/// Splits a text into lines. `max` is the width to wrap at; `.None` breaks only at newlines.
+/// Words break at spaces; a word wider than the box breaks between characters.
+pub fn break_lines(n: Node, max: Option<f64>) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let bold = n.font_weight >= 600.0
+    let scale = n.font_size / 2048.0
+    // Work in font units: integers cannot accumulate rounding error.
+    let limit: u64 = match max { .Some(w) => ((w + SLACK) / scale).to_u64(), .None => std.u64.MAX }
+    let s = n.text
+    let size = s.len()
+    let start: u64 = 0    // first byte of the line
+    let width: u64 = 0    // from `start` to `at`
+    let ink: u64 = 0      // end of the last word on the line
+    let ink_w: u64 = 0
+    let word: u64 = 0     // first byte of the word being read
+    let word_w: u64 = 0   // width of the line up to `word`
+    let at: u64 = 0
+    while at < size {
+        let d = std.text.decode_char(s, at)
+        let c: u32 = d.c
+        let next = at + std.num.max(d.len, 1)
+        let gap = c == ' ' || c == '\t' || c == '\r'
+        if (gap || c == '\n') && at > word {
+            ink = at
+            ink_w = width
+        }
+        if c == '\n' {
+            push_line(mut out, s, start, ink, ink_w, scale)
+            start = next
+            width = 0
+            ink = next
+            ink_w = 0
+            word = next
+            word_w = 0
+            at = next
+            continue
+        }
+        let adv = if c == '\t' { advance(32, bold) } else { advance(c, bold) }
+        if gap {
+            // Spaces at the end of a line hang outside it.
+            width += adv
+            word = next
+            word_w = width
+            at = next
+            continue
+        }
+        if width + adv > limit && at > start {
+            if word > start && ink > start {
+                push_line(mut out, s, start, ink, ink_w, scale)
+                start = word
+                width -= word_w
+            } else {
+                push_line(mut out, s, start, at, width, scale)
+                start = at
+                width = 0
+            }
+            word = start
+            word_w = 0
+            ink = start
+            ink_w = 0
+            // The word itself may still be too wide for the new line.
+            if width + adv > limit && at > start {
+                push_line(mut out, s, start, at, width, scale)
+                start = at
+                word = at
+                ink = at
+                width = 0
+            }
+        }
+        width += adv
+        at = next
+    }
+    if size > word {
+        ink = size
+        ink_w = width
+    }
+    push_line(mut out, s, start, ink, ink_w, scale)
+    out
+}
+
+priv fn push_line(mut out: Vec<Line>, s: str, from: u64, to: u64, w: u64, scale: f64) {
+    let text = std.bytes.Bytes.new()
+    let b: [u8] = s
+    for c in b[from..to] { if c != '\r' { text.push_byte(if c == '\t' { ' ' } else { c }) } }
+    out.push(Line { text: text.to_str() ?? "", w: w.to_f64() * scale })
+}
+
+pub fn widest(lines: Vec<Line>) -> f64 {
+    let w = 0.0
+    for l in lines { w = std.f64.max(w, l.w) }
+    w
+}
+
+/// Baseline of the first line, from the top of the text.
+pub fn first_baseline(n: Node) -> f64 {
+    let box = n.font_size * n.line_height
+    (box - (ASCENT + DESCENT) * n.font_size) / 2.0 + ASCENT * n.font_size
+}

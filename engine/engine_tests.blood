@@ -1,0 +1,83 @@
+// Tests of the core without the wasm ABI. The ABI, hostile input and random sequences are in
+// test/wasm.mjs.
+namespace bloodfg
+
+priv fn run(mut e: Engine, req: str) -> str {
+    e.call(req)
+    e.out.to_str() ?? "not UTF-8"
+}
+
+priv fn text_node(text: str) -> Node {
+    let n = Node.new("t", .Text)
+    n.text = text.clone()
+    n
+}
+
+test "a refused op rolls back the ones before it" {
+    let e = Engine.new()
+    let _ = run(mut e, r#"{"cmd":"apply","ops":[{"op":"create","node":{"type":"frame","id":"a"}}]}"#)
+    let before = run(mut e, r#"{"cmd":"doc"}"#)
+    let r = run(mut e, r#"{"cmd":"apply","ops":[{"op":"create","node":{"type":"rect","parent":"a"}},{"op":"delete","id":"a"},{"op":"delete","id":"zz"}]}"#)
+    assert r.contains("unknown_node") && r.contains("ops[2]")
+    assert run(mut e, r#"{"cmd":"doc"}"#) == before
+}
+
+test "undo and redo give back exact states" {
+    let e = Engine.new()
+    let empty = run(mut e, r#"{"cmd":"save"}"#)
+    let _ = run(mut e, r#"{"cmd":"apply","label":"two","ops":[{"op":"create","node":{"type":"frame"}},{"op":"duplicate","id":"n1"}]}"#)
+    let full = run(mut e, r#"{"cmd":"save"}"#)
+    assert run(mut e, r#"{"cmd":"undo"}"#) == r#"{"ok":true,"rev":2,"done":true,"label":"two"}"#
+    assert run(mut e, r#"{"cmd":"save"}"#) == empty
+    let _ = run(mut e, r#"{"cmd":"redo"}"#)
+    assert run(mut e, r#"{"cmd":"save"}"#) == full
+}
+
+test "removing a node and running the inverse restores its place" {
+    let t = Tree.new()
+    for id in ["a", "b", "c"] {
+        let _ = t.exec(.Insert { node: Node.new(id, .Rect), parent: "", at: 9 })
+    }
+    let back = t.exec(.Remove { id: "b" })
+    assert t.count() == 2
+    let _ = t.exec(move back)
+    assert t.place(t.find("b") ?? NONE) == 1
+    assert t.bytes == 15
+}
+
+test "a change that does not fit the tree does nothing" {
+    let t = Tree.new()
+    let _ = t.exec(.Insert { node: Node.new("a", .Frame), parent: "", at: 0 })
+    let _ = t.exec(.Insert { node: Node.new("b", .Frame), parent: "a", at: 0 })
+    assert t.exec(.Move { id: "a", parent: "b", at: 0 }) is .Nothing
+    assert t.exec(.Remove { id: "a" }) is .Nothing
+    assert t.exec(.Remove { id: "zz" }) is .Nothing
+    assert t.count() == 2
+}
+
+test "lines break at spaces and inside long words" {
+    let lines = break_lines(text_node("The quick brown fox jumps"), .Some(70.0))
+    assert lines.len() == 3
+    assert lines[0].text == "The quick"
+    assert lines[2].text == "jumps"
+    assert break_lines(text_node("wwwwwwwwww"), .Some(0.0)).len() == 10
+    assert break_lines(text_node(""), .None).len() == 1
+}
+
+test "a text wraps at its own width without breaking" {
+    let n = text_node("Some words, 1.5 times")
+    let w = widest(break_lines(n, .None))
+    assert break_lines(n, .Some(w)).len() == 1
+}
+
+test "numbers print as short JSON" {
+    assert num(100.0) == "100"
+    assert num(-0.5) == "-0.5"
+    assert num(0.1) == "0.1"
+}
+
+test "names and colors" {
+    assert valid_name("a-Z_9", 64) && !valid_name("", 64) && !valid_name("a b", 64)
+    assert valid_hex("#A0b1c2") && valid_hex("#A0b1c2ff")
+    assert !valid_hex("#A0b1c") && !valid_hex("red") && !valid_hex("#gggggg")
+}

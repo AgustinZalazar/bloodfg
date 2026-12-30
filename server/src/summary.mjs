@@ -1,0 +1,25 @@
+// One line per tool call for the editor's activity list.
+
+/** Tool name without the prefix each CLI adds. @param {string} name */
+export const shortName = name => String(name).replace(/^mcp__?bloodfg__?/, '');
+
+/** @param {any} l @returns {any[]} */
+const list = l => Array.isArray(l) ? l : [];
+
+/** @param {string} tool @param {any} input */
+export function summarize(tool, input) {
+  const i = input && typeof input === 'object' ? input : {};
+  const count = (/** @type {any} */ l, /** @type {string} */ what) => `${Array.isArray(l) ? l.length : 0} ${what}${l?.length === 1 ? '' : 's'}`;
+  const names = (/** @type {any} */ l) => list(l).map(n => n?.name).filter(Boolean).slice(0, 3).join(', ');
+  const s = (() => {
+    switch (shortName(tool)) {
+      case 'create_nodes': return `${count(i.nodes, 'node')}${names(i.nodes) ? `: ${names(i.nodes)}${i.nodes.length > 3 ? '...' : ''}` : ''}`;
+      case 'update_nodes': return count(i.updates, 'node');
+      case 'delete_nodes': return count(i.ids, 'node');
+      case 'move_node': return `${i.id} into ${i.parent || 'the page'}`;
+      case 'set_tokens': return [...list(i.set).map(t => t?.name), ...list(i.delete).map(n => `-${n}`)].join(', ');
+      default: return i.id ? String(i.id) : '';
+    }
+  })();
+  return s.slice(0, 200);
+}

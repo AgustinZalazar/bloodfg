@@ -1,0 +1,316 @@
+// Document model: nodes, field validation and their JSON form (contract section 2).
+namespace bloodfg
+
+pub const MAX_NODES: u64 = 5000
+pub const MAX_DEPTH: u64 = 64
+pub const MAX_OPS: u64 = 500
+pub const MAX_TEXT: u64 = 10000
+pub const MAX_COORD: f64 = 1000000.0
+
+/// A refused command: one of the contract's codes plus a message that says how to fix the call.
+pub struct Fault { pub code: str, pub msg: str }
+
+pub fn fault(code: str, msg: str) -> Fault { Fault { code: code.clone(), msg: msg.clone() } }
+
+@derive(Copy, Eq)
+pub enum Kind { Frame, Rect, Ellipse, Text }
+
+@derive(Copy, Eq)
+pub enum Size { Fixed, Hug, Fill }
+
+@derive(Copy, Eq)
+pub enum Layout { None, Row, Col }
+
+/// Alignment on any axis. Each field accepts only its own names: see `align_from`.
+@derive(Copy, Eq)
+pub enum Align { Start, Center, End, Between }
+
+@derive(Eq)
+pub struct Node {
+    pub id: str
+    pub kind: Kind
+    pub name: str
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub w: f64 = 100.0
+    pub h: f64 = 100.0
+    pub size_w: Size = .Fixed
+    pub size_h: Size = .Fixed
+    pub fill: str = "#d9d9d9"
+    pub stroke: str = ""
+    pub stroke_w: f64 = 1.0
+    pub radius: f64 = 0.0
+    pub opacity: f64 = 1.0
+    pub visible: bool = true
+    pub clip: bool = false
+    pub layout: Layout = .None
+    pub gap: f64 = 0.0
+    pub pad_x: f64 = 0.0
+    pub pad_y: f64 = 0.0
+    pub align: Align = .Start
+    pub justify: Align = .Start
+    pub text: str = ""
+    pub font_size: f64 = 16.0
+    pub font_weight: f64 = 400.0
+    pub line_height: f64 = 1.4
+    pub text_align: Align = .Start
+}
+
+pub fn Kind.text(k: Kind) -> str {
+    match k { .Frame => "frame", .Rect => "rect", .Ellipse => "ellipse", .Text => "text" }
+}
+
+pub fn Size.text(s: Size) -> str {
+    match s { .Fixed => "fixed", .Hug => "hug", .Fill => "fill" }
+}
+
+pub fn Layout.text(l: Layout) -> str {
+    match l { .None => "none", .Row => "row", .Col => "col" }
+}
+
+pub fn Align.text(a: Align) -> str {
+    match a { .Start => "start", .Center => "center", .End => "end", .Between => "between" }
+}
+
+/// `textAlign` uses left/right where the other two axes use start/end.
+pub fn text_align_name(a: Align) -> str {
+    match a { .Center => "center", .End => "right", .Start | .Between => "left" }
+}
+
+pub fn Node.new(id: str, kind: Kind) -> Node {
+    let n = Node { id: id.clone(), kind: kind, name: kind.text() }
+    if kind == Kind.Frame {
+        n.fill = "#ffffff"
+        n.clip = true
+    }
+    if kind == Kind.Text {
+        n.fill = "#111111"
+        n.w = 0.0
+        n.h = 0.0
+        n.size_w = .Hug
+        n.size_h = .Hug
+    }
+    n
+}
+
+pub fn Node.bytes(n: Node) -> u64 { n.id.len() + n.name.len() + n.text.len() }
+
+pub fn valid_name(s: str, max: u64) -> bool {
+    let b: [u8] = s
+    if b.len() == 0 || b.len() > max { return false }
+    for c in b {
+        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+/// `#rrggbb` or `#rrggbbaa`.
+pub fn valid_hex(s: str) -> bool {
+    let b: [u8] = s
+    if (b.len() != 7 && b.len() != 9) || b[0] != '#' { return false }
+    for i in 1..b.len() {
+        let c = b[i]
+        let ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+        if !ok { return false }
+    }
+    true
+}
+
+/// Untrusted text quoted inside a message: short and cut on a character boundary.
+pub fn cut(s: str) -> str {
+    if s.len() <= 80 { return s.clone() }
+    let head: view str = s[0..s.floor_char_boundary(80)]
+    "$head..."
+}
+
+pub fn char_count(s: str) -> u64 {
+    let n: u64 = 0
+    let b: [u8] = s
+    for c in b { if (c & 0xC0) != 0x80 { n += 1 } }
+    n
+}
+
+pub fn get_text(key: str, v: std.json.DocNode) -> str fails { Fault } {
+    let .Some(s) = v.as_str() else { fail fault("bad_value", "`$key` must be a string") }
+    if s.len() > MAX_TEXT && char_count(s) > MAX_TEXT {
+        fail fault("limit", "`$key` is longer than $MAX_TEXT characters; shorten it or split it into several nodes")
+    }
+    s
+}
+
+pub fn get_num(key: str, v: std.json.DocNode, lo: f64, hi: f64) -> f64 fails { Fault } {
+    let x = v.as_f64() ?? std.f64.INFINITY
+    if !(x >= lo && x <= hi) {
+        fail fault("bad_value", "`$key` must be a number between ${num(lo)} and ${num(hi)}")
+    }
+    if x == 0.0 { 0.0 } else { x }
+}
+
+pub fn get_bool(key: str, v: std.json.DocNode) -> bool fails { Fault } {
+    let .Some(b) = v.as_bool() else { fail fault("bad_value", "`$key` must be true or false") }
+    b
+}
+
+priv fn one_of(key: str, options: str) -> Fault { fault("bad_value", "`$key` must be one of: $options") }
+
+priv fn get_size(key: str, v: std.json.DocNode) -> Size fails { Fault } {
+    match v.as_str() ?? "" {
+        "fixed" => .Fixed
+        "hug" => .Hug
+        "fill" => .Fill
+        _ => fail one_of(key, "fixed, hug, fill")
+    }
+}
+
+priv fn get_paint(key: str, v: std.json.DocNode) -> str fails { Fault } {
+    let s = v.as_str() ?? "?"
+    if s == "" || valid_hex(s) || s.starts_with("$$") { return s }
+    fail fault("bad_value", "`$key` must be \"#rrggbb\", \"#rrggbbaa\", \"\" for none, or \"$$token\"; got \"${cut(s)}\"")
+}
+
+/// Writes one input field into `n`. `false` means the name is not a style field.
+pub fn Node.set_field(mut n: Node, key: str, v: std.json.DocNode) -> bool fails { Fault } {
+    match key {
+        "name" => { n.name = get_text(key, v)? }
+        "x" => { n.x = get_num(key, v, -MAX_COORD, MAX_COORD)? }
+        "y" => { n.y = get_num(key, v, -MAX_COORD, MAX_COORD)? }
+        "w" => { n.w = get_num(key, v, 0.0, MAX_COORD)? }
+        "h" => { n.h = get_num(key, v, 0.0, MAX_COORD)? }
+        "sizeW" => { n.size_w = get_size(key, v)? }
+        "sizeH" => { n.size_h = get_size(key, v)? }
+        "fill" => { n.fill = get_paint(key, v)? }
+        "stroke" => { n.stroke = get_paint(key, v)? }
+        "strokeW" => { n.stroke_w = get_num(key, v, 0.0, MAX_COORD)? }
+        "radius" => { n.radius = get_num(key, v, 0.0, MAX_COORD)? }
+        "opacity" => { n.opacity = get_num(key, v, 0.0, 1.0)? }
+        "visible" => { n.visible = get_bool(key, v)? }
+        "clip" => { n.clip = get_bool(key, v)? }
+        "layout" => {
+            n.layout = match v.as_str() ?? "" {
+                "none" => Layout.None
+                "row" => Layout.Row
+                "col" => Layout.Col
+                _ => fail one_of(key, "none, row, col")
+            }
+        }
+        "gap" => { n.gap = get_num(key, v, 0.0, MAX_COORD)? }
+        "padX" => { n.pad_x = get_num(key, v, 0.0, MAX_COORD)? }
+        "padY" => { n.pad_y = get_num(key, v, 0.0, MAX_COORD)? }
+        "align" => {
+            n.align = match v.as_str() ?? "" {
+                "start" => Align.Start
+                "center" => Align.Center
+                "end" => Align.End
+                _ => fail one_of(key, "start, center, end")
+            }
+        }
+        "justify" => {
+            n.justify = match v.as_str() ?? "" {
+                "start" => Align.Start
+                "center" => Align.Center
+                "end" => Align.End
+                "between" => Align.Between
+                _ => fail one_of(key, "start, center, end, between")
+            }
+        }
+        "text" => { n.text = get_text(key, v)? }
+        "fontSize" => { n.font_size = get_num(key, v, 1.0, 10000.0)? }
+        "fontWeight" => { n.font_weight = get_num(key, v, 1.0, 1000.0)? }
+        "lineHeight" => { n.line_height = get_num(key, v, 0.0, 100.0)? }
+        "textAlign" => {
+            n.text_align = match v.as_str() ?? "" {
+                "left" => Align.Start
+                "center" => Align.Center
+                "right" => Align.End
+                _ => fail one_of(key, "left, center, right")
+            }
+        }
+        _ => { return false }
+    }
+    true
+}
+
+pub const FIELDS: str = "name, x, y, w, h, sizeW, sizeH, fill, stroke, strokeW, radius, opacity, visible, clip, layout, gap, padX, padY, align, justify, text, fontSize, fontWeight, lineHeight, textAlign"
+
+/// A number as JSON: integers without a fraction, everything else shortest round-trip.
+pub fn put_num(mut o: std.bytes.Bytes, x: f64) {
+    let i = x.to_i64()
+    if i.to_f64() == x && x.abs() < 1000000000000000.0 {
+        o.push_i64(i)
+        return
+    }
+    let s: str = ""
+    std.text.push_f64_shortest_compact(mut s, x)
+    o.push_str(s)
+}
+
+pub fn num(x: f64) -> str {
+    let b = std.bytes.Bytes.new()
+    put_num(mut b, x)
+    b.to_str() ?? "0"
+}
+
+/// `,"key":` with the comma left out right after an opening brace or bracket.
+pub fn put_key(mut o: std.bytes.Bytes, key: str) {
+    put_sep(mut o)
+    o.push_byte('"')
+    o.push_str(key)
+    o.push_str("\":")
+}
+
+pub fn put_sep(mut o: std.bytes.Bytes) {
+    let n = o.len()
+    if n == 0 { return }
+    let last = o.byte(n - 1)
+    if last != '{' && last != '[' && last != ',' { o.push_byte(',') }
+}
+
+pub fn put_str(mut o: std.bytes.Bytes, key: str, v: str) {
+    put_key(mut o, key)
+    std.json.push_str(mut o, v)
+}
+
+pub fn put_f64(mut o: std.bytes.Bytes, key: str, v: f64) {
+    put_key(mut o, key)
+    put_num(mut o, v)
+}
+
+pub fn put_bool(mut o: std.bytes.Bytes, key: str, v: bool) {
+    put_key(mut o, key)
+    o.push_str(if v { "true" } else { "false" })
+}
+
+pub fn Node.put(n: Node, parent: str, mut o: std.bytes.Bytes) {
+    put_sep(mut o)
+    o.push_byte('{')
+    put_str(mut o, "id", n.id)
+    put_str(mut o, "type", n.kind.text())
+    put_str(mut o, "name", n.name)
+    put_str(mut o, "parent", parent)
+    put_f64(mut o, "x", n.x)
+    put_f64(mut o, "y", n.y)
+    put_f64(mut o, "w", n.w)
+    put_f64(mut o, "h", n.h)
+    put_str(mut o, "sizeW", n.size_w.text())
+    put_str(mut o, "sizeH", n.size_h.text())
+    put_str(mut o, "fill", n.fill)
+    put_str(mut o, "stroke", n.stroke)
+    put_f64(mut o, "strokeW", n.stroke_w)
+    put_f64(mut o, "radius", n.radius)
+    put_f64(mut o, "opacity", n.opacity)
+    put_bool(mut o, "visible", n.visible)
+    put_bool(mut o, "clip", n.clip)
+    put_str(mut o, "layout", n.layout.text())
+    put_f64(mut o, "gap", n.gap)
+    put_f64(mut o, "padX", n.pad_x)
+    put_f64(mut o, "padY", n.pad_y)
+    put_str(mut o, "align", n.align.text())
+    put_str(mut o, "justify", n.justify.text())
+    put_str(mut o, "text", n.text)
+    put_f64(mut o, "fontSize", n.font_size)
+    put_f64(mut o, "fontWeight", n.font_weight)
+    put_f64(mut o, "lineHeight", n.line_height)
+    put_str(mut o, "textAlign", text_align_name(n.text_align))
+    o.push_byte('}')
+}

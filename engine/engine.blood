@@ -1,0 +1,421 @@
+// The engine's state and its JSON commands (contract section 3).
+namespace bloodfg
+
+/// Undo keeps this many steps, and drops the oldest ones past this many bytes.
+const MAX_HISTORY: u64 = 200
+const MAX_HISTORY_BYTES: u64 = 32000000
+const MAX_DRAFTS: u64 = 32
+/// Bytes of ops that one draft can accumulate for its replay.
+const MAX_DRAFT_LOG: u64 = 8000000
+const MAX_REQUEST: u64 = 64000000
+
+/// One undo or redo step: running `prims` backwards gives the other side.
+pub struct Change { pub label: str, pub prims: Vec<Prim>, pub bytes: u64 }
+
+/// One `apply` on a draft, kept to be replayed on main.
+pub struct Entry { pub ops: str, pub pairs: Vec<Vec<Pair>> }
+
+/// Main or a draft.
+pub struct Space {
+    pub id: str
+    pub label: str = ""
+    pub base_rev: u64 = 0
+    pub rev: u64 = 0
+    pub tree: Tree
+    pub gen: Gen
+    pub entries: Vec<Entry> = []
+    pub ops: u64 = 0
+    pub log_bytes: u64 = 0
+}
+
+pub struct Engine {
+    /// `spaces[0]` is main; the rest are drafts, oldest first.
+    pub spaces: Vec<Space>
+    pub undo: Vec<Change>
+    pub redo: Vec<Change>
+    pub drafts_made: u64
+    pub out: std.bytes.Bytes
+}
+
+pub fn Engine.new() -> Engine {
+    Engine {
+        spaces: [Space { id: "main", tree: Tree.new(), gen: Gen { prefix: "n" } }]
+        undo: []
+        redo: []
+        drafts_made: 0
+        out: std.bytes.Bytes.new()
+    }
+}
+
+/// Runs one request and leaves the response in `e.out`.
+pub fn Engine.call(mut e: Engine, req: [u8]) {
+    e.out.clear()
+    e.out.push_str("{\"ok\":true")
+    try {
+        e.dispatch(req)?
+        e.out.push_byte('}')
+    } catch {
+        Fault { code, msg } => {
+            e.out.clear()
+            e.out.push_str("{\"ok\":false,\"error\":{")
+            put_str(mut e.out, "code", code)
+            put_str(mut e.out, "message", msg)
+            e.out.push_str("}}")
+        }
+    }
+}
+
+priv fn parse(b: [u8]) -> std.json.Doc fails { Fault } {
+    try {
+        std.json.Doc.parse_bytes_with(b, std.json.ParseOptions { max_depth: 32 })?
+    } catch {
+        std.json.Bad { .. } => fail fault("bad_json", "the request is not valid JSON in UTF-8 (or nests deeper than 32 levels)")
+    }
+}
+
+priv fn Engine.dispatch(mut e: Engine, req: [u8]) fails { Fault } {
+    if req.len() > MAX_REQUEST { fail fault("limit", "a request holds at most $MAX_REQUEST bytes") }
+    let doc = parse(req)?
+    let j = doc.root()
+    if !j.is_object() { fail fault("bad_request", "the request must be an object like {\"cmd\":\"doc\"}") }
+    match need_str(j, "cmd")? {
+        "apply" => e.apply(j)?
+        "doc" => {
+            let s = e.target(j)?
+            put_f64(mut e.out, "rev", e.spaces[s].rev.to_f64())
+            put_doc(e.spaces[s].tree, mut e.out)
+        }
+        "resolve" => {
+            let s = e.target(j)?
+            put_f64(mut e.out, "rev", e.spaces[s].rev.to_f64())
+            put_key(mut e.out, "nodes")
+            e.out.push_byte('[')
+            put_resolved(e.spaces[s].tree, mut e.out)
+            e.out.push_byte(']')
+        }
+        "undo" => e.step(true)
+        "redo" => e.step(false)
+        "draft_new" => e.draft_new(j)?
+        "draft_list" => e.draft_list()
+        "draft_diff" => {
+            let s = e.draft(j)?
+            put_diff(e.spaces[0].tree, e.spaces[s].tree, mut e.out)
+        }
+        "draft_accept" => e.draft_accept(j)?
+        "draft_discard" => {
+            let s = e.draft(j)?
+            let _ = e.spaces.try_remove(s)
+        }
+        "save" => {
+            put_key(mut e.out, "file")
+            e.out.push_str("{\"version\":1")
+            put_doc(e.spaces[0].tree, mut e.out)
+            e.out.push_byte('}')
+        }
+        "load" => {
+            let .Some(file) = j.get("file") else { fail fault("bad_request", "`file` is missing") }
+            let tree = load_tree(file)?
+            let rev = e.spaces[0].rev + 1
+            e.spaces.clear()
+            e.spaces.push(Space { id: "main", rev: rev, tree: move tree, gen: Gen { prefix: "n" } })
+            e.undo.clear()
+            e.redo.clear()
+            put_f64(mut e.out, "rev", rev.to_f64())
+        }
+        "export_html" => {
+            let s = e.target(j)?
+            let id = need_str(j, "id")?
+            let .Some(slot) = e.spaces[s].tree.find(id) else { fail fault("unknown_node", "there is no node \"${cut(id)}\"") }
+            put_str(mut e.out, "html", export_html(e.spaces[s].tree, slot))
+        }
+        _ => fail fault("bad_request", "`cmd` must be one of: apply, doc, resolve, undo, redo, draft_new, draft_list, draft_diff, draft_accept, draft_discard, save, load, export_html")
+    }
+}
+
+/// Index of the space named by an id.
+priv fn Engine.space(e: Engine, id: str) -> Option<u64> { e.spaces.find_index { s => s.id == id } }
+
+priv fn Engine.target(e: Engine, j: std.json.DocNode) -> u64 fails { Fault } {
+    if j.get("target").is_none() { return 0 }
+    let id = need_str(j, "target")?
+    let .Some(s) = e.space(id) else { fail fault("unknown_target", "there is no draft \"${cut(id)}\"; `target` is \"main\" or an id from draft_list") }
+    s
+}
+
+priv fn Engine.draft(e: Engine, j: std.json.DocNode) -> u64 fails { Fault } {
+    let id = need_str(j, "id")?
+    let s = e.space(id) ?? 0
+    if s == 0 { fail fault("unknown_target", "there is no draft \"${cut(id)}\"; see draft_list") }
+    s
+}
+
+priv fn get_label(j: std.json.DocNode) -> str fails { Fault } {
+    if j.get("label") is .Some(v) { get_text("label", v)? } else { "" }
+}
+
+priv fn Engine.apply(mut e: Engine, j: std.json.DocNode) fails { Fault } {
+    let s = e.target(j)?
+    let label = get_label(j)?
+    let .Some(ops) = j.get("ops") else { fail fault("bad_request", "`ops` is missing: {\"cmd\":\"apply\",\"ops\":[{\"op\":\"create\",\"node\":{\"type\":\"rect\"}}]}") }
+    if !ops.is_array() { fail fault("bad_request", "`ops` must be an array") }
+    if ops.len() > MAX_OPS { fail fault("limit", "at most $MAX_OPS ops per call; got ${ops.len()}. Split them into several calls") }
+    let raw = ops.raw_bytes()
+    if s > 0 && e.spaces[s].log_bytes + raw.len() > MAX_DRAFT_LOG {
+        fail fault("limit", "this draft has too many changes; accept it or discard it before going on")
+    }
+    let done = run_ops(mut e.spaces[s].tree, mut e.spaces[s].gen, ops, [])?
+    if s > 0 && ops.len() > 0 {
+        e.spaces[s].entries.push(Entry { ops: std.bytes.to_str(raw) ?? "[]", pairs: move done.pairs })
+        e.spaces[s].ops += ops.len()
+        e.spaces[s].log_bytes += raw.len()
+    }
+    if done.log.len() > 0 {
+        e.spaces[s].rev += 1
+        if s == 0 { e.record(label, move done.log) }
+    }
+    put_f64(mut e.out, "rev", e.spaces[s].rev.to_f64())
+    put_key(mut e.out, "ids")
+    e.out.push_byte('[')
+    for id in done.ids {
+        put_sep(mut e.out)
+        std.json.push_str(mut e.out, id)
+    }
+    e.out.push_byte(']')
+}
+
+priv fn Prim.bytes(p: Prim) -> u64 {
+    match p {
+        .Insert { node, .. } | .Change { node } => node.bytes() + 400
+        .Remove { .. } | .Move { .. } | .SetToken { .. } | .Nothing => 200
+    }
+}
+
+priv fn Engine.record(mut e: Engine, label: str, move prims: Vec<Prim>) {
+    let bytes: u64 = label.len()
+    for p in prims { bytes += p.bytes() }
+    e.redo.clear()
+    e.undo.push(Change { label: label.clone(), prims: move prims, bytes: bytes })
+    let total: u64 = 0
+    let keep: u64 = 0
+    while keep < e.undo.len() && keep < MAX_HISTORY {
+        total += e.undo[e.undo.len() - 1 - keep].bytes
+        // The last step always stays, however big.
+        if total > MAX_HISTORY_BYTES && keep > 0 { break }
+        keep += 1
+    }
+    if keep < e.undo.len() { e.undo.drop_front(e.undo.len() - keep) }
+}
+
+priv fn Engine.step(mut e: Engine, back: bool) {
+    let taken = if back { e.undo.try_pop() } else { e.redo.try_pop() }
+    let label: str = ""
+    let done = false
+    if move taken is .Some(c) {
+        label = c.label.clone()
+        done = true
+        let bytes = c.bytes
+        let prims = e.spaces[0].tree.rewind(move c.prims)
+        e.spaces[0].rev += 1
+        let other = Change { label: label.clone(), prims: move prims, bytes: bytes }
+        if back { e.redo.push(move other) } else { e.undo.push(move other) }
+    }
+    put_f64(mut e.out, "rev", e.spaces[0].rev.to_f64())
+    put_bool(mut e.out, "done", done)
+    put_str(mut e.out, "label", label)
+}
+
+priv fn Engine.draft_new(mut e: Engine, j: std.json.DocNode) fails { Fault } {
+    let label = get_label(j)?
+    if e.spaces.len() > MAX_DRAFTS { fail fault("limit", "at most $MAX_DRAFTS drafts at once; accept or discard one first") }
+    let id: str = if j.get("id").is_some() { need_str(j, "id")? } else { "" }
+    while id == "" {
+        e.drafts_made += 1
+        let cand = "d${e.drafts_made}"
+        if e.space(cand).is_none() { id = move cand }
+    }
+    // Short enough for "<id>_123456" to be a valid node id.
+    if !valid_name(id, 48) || id == "main" { fail fault("bad_value", "`id` must be 1 to 48 characters from A-Z a-z 0-9 _ - and not \"main\"") }
+    if e.space(id).is_some() { fail fault("duplicate_id", "the draft \"$id\" already exists") }
+    let rev = e.spaces[0].rev
+    let tree = e.spaces[0].tree.clone()
+    put_str(mut e.out, "id", id)
+    e.spaces.push(Space { id: id.clone(), label: label, base_rev: rev, rev: rev, tree: move tree, gen: Gen { prefix: "${id}_" } })
+}
+
+priv fn Engine.draft_list(mut e: Engine) {
+    put_key(mut e.out, "drafts")
+    e.out.push_byte('[')
+    for i in 1..e.spaces.len() {
+        put_sep(mut e.out)
+        e.out.push_byte('{')
+        put_str(mut e.out, "id", e.spaces[i].id)
+        put_str(mut e.out, "label", e.spaces[i].label)
+        put_f64(mut e.out, "baseRev", e.spaces[i].base_rev.to_f64())
+        put_f64(mut e.out, "ops", e.spaces[i].ops.to_f64())
+        e.out.push_byte('}')
+    }
+    e.out.push_byte(']')
+}
+
+priv fn Engine.draft_accept(mut e: Engine, j: std.json.DocNode) fails { Fault } {
+    let s = e.draft(j)?
+    let gen = Gen { prefix: e.spaces[s].gen.prefix.clone(), next: e.spaces[s].gen.next }
+    let entries = std.mem.replace(mut e.spaces[s].entries, [])
+    let log: Vec<Prim> = []
+    let bad: Option<str> = .None
+    for k in 0..entries.len() {
+        try {
+            let doc = parse(entries[k].ops)?
+            let done = run_ops(mut e.spaces[0].tree, mut gen, doc.root(), entries[k].pairs)?
+            log.append_move(move done.log)
+        } catch {
+            Fault { code, msg } => { bad = .Some("apply ${k + 1} of ${entries.len()} in the draft no longer fits main: $msg [$code]") }
+        }
+        if bad.is_some() { break }
+    }
+    if bad is .Some(why) {
+        let _ = e.spaces[0].tree.rewind(move log)
+        e.spaces[s].entries = move entries
+        fail fault("conflict", "$why. Main is unchanged and the draft is kept")
+    }
+    let label = e.spaces[s].label.clone()
+    let _ = e.spaces.try_remove(s)
+    if log.len() > 0 {
+        e.spaces[0].rev += 1
+        e.record(label, move log)
+    }
+    put_f64(mut e.out, "rev", e.spaces[0].rev.to_f64())
+}
+
+/// `"nodes":[...],"tokens":{...}` of a whole tree.
+priv fn put_doc(t: Tree, mut o: std.bytes.Bytes) {
+    put_key(mut o, "nodes")
+    o.push_byte('[')
+    for w in t.walk(NONE) {
+        let s: view Slot = t.slots[w.slot.to_u64()]
+        s.node.put(t.id_of(s.parent), mut o)
+    }
+    o.push_byte(']')
+    put_key(mut o, "tokens")
+    o.push_byte('{')
+    for k in t.tokens { put_str(mut o, k.name, k.value) }
+    o.push_byte('}')
+}
+
+/// Ids added, removed and changed from `old` to `new`. A node counts as changed when a field, its
+/// parent, the color of its token or its order among its siblings differs.
+priv fn put_diff(old: Tree, new: Tree, mut o: std.bytes.Bytes) {
+    let added: Vec<str> = []
+    let changed: Vec<str> = []
+    let moved = reordered(old, new)
+    for w in new.walk(NONE) {
+        let b: view Slot = new.slots[w.slot.to_u64()]
+        let id = b.node.id.clone()
+        let .Some(was) = old.find(id) else {
+            added.push(move id)
+            continue
+        }
+        let a: view Slot = old.slots[was.to_u64()]
+        let same = a.node == b.node && old.id_of(a.parent) == new.id_of(b.parent)
+            && old.paint(a.node.fill) == new.paint(b.node.fill)
+            && old.paint(a.node.stroke) == new.paint(b.node.stroke)
+        if !same || moved.contains(id) { changed.push(move id) }
+    }
+    let removed: Vec<str> = []
+    for w in old.walk(NONE) {
+        let id = old.id_of(w.slot)
+        if new.find(id).is_none() { removed.push(move id) }
+    }
+    put_ids(mut o, "added", added)
+    put_ids(mut o, "removed", removed)
+    put_ids(mut o, "changed", changed)
+}
+
+priv fn put_ids(mut o: std.bytes.Bytes, key: str, ids: Vec<str>) {
+    put_key(mut o, key)
+    o.push_byte('[')
+    for id in ids {
+        put_sep(mut o)
+        std.json.push_str(mut o, id)
+    }
+    o.push_byte(']')
+}
+
+/// The fewest nodes whose move explains the new sibling order: per parent, those outside the
+/// longest run of siblings that kept their order.
+priv fn reordered(old: Tree, new: Tree) -> Set<str> {
+    let out: Set<str> = Set.new()
+    // Position of every old node among its siblings.
+    let places: Vec<u64> = Vec.filled(old.slots.len(), 0)
+    for i in 0..old.roots.len() { places[old.roots[i].to_u64()] = i }
+    for w in old.walk(NONE) {
+        let kids = old.kids_of(w.slot)
+        for i in 0..kids.len() { places[kids[i].to_u64()] = i }
+    }
+    reordered_kids(old, new, NONE, places, mut out)
+    for w in new.walk(NONE) { reordered_kids(old, new, w.slot, places, mut out) }
+    out
+}
+
+priv fn reordered_kids(old: Tree, new: Tree, parent: u32, places: Vec<u64>, mut out: Set<str>) {
+    let kids = new.kids_of(parent)
+    if kids.len() < 2 { return }
+    let home = new.id_of(parent)
+    // Siblings present on both sides, with their old position.
+    let ids: Vec<str> = []
+    let pos: Vec<u64> = []
+    for k in kids {
+        let id = new.id_of(k)
+        if old.find(id) is .Some(s) {
+            if old.id_of(old.slots[s.to_u64()].parent) == home {
+                pos.push(places[s.to_u64()])
+                ids.push(move id)
+            }
+        }
+    }
+    // Longest increasing subsequence: `tails[n]` ends the best run of length n + 1.
+    let tails: Vec<u64> = []
+    let prev: Vec<u64> = []
+    for i in 0..pos.len() {
+        let lo: u64 = 0
+        let hi = tails.len()
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if pos[tails[mid]] < pos[i] { lo = mid + 1 } else { hi = mid }
+        }
+        prev.push(if lo > 0 { tails[lo - 1] } else { std.u64.MAX })
+        if lo == tails.len() { tails.push(i) } else { tails[lo] = i }
+    }
+    let kept: Vec<bool> = Vec.filled(pos.len(), false)
+    let at = if tails.len() > 0 { tails[tails.len() - 1] } else { std.u64.MAX }
+    while at != std.u64.MAX {
+        kept[at] = true
+        at = prev[at]
+    }
+    for i in 0..ids.len() { if !kept[i] { let _ = out.insert(ids[i].clone()) } }
+}
+
+// ABI (contract section 1).
+
+@export("eng_new") pub fn eng_new() -> u64 {
+    match std.hot.try_box_new(Engine.new()) {
+        .Ok(h) => h
+        .Err(_) => 0
+    }
+}
+
+@export("eng_call") pub fn eng_call(h: u64, req: [u8]) -> u32 {
+    std.hot.try_with_box_mut<Engine, u32>(h, { mut e =>
+        e.call(req)
+        e.out.len().to_u32()
+    }) ?? 0
+}
+
+@export("eng_read") pub fn eng_read(h: u64, mut out: [u8]) -> u32 {
+    std.hot.try_with_box<Engine, u32>(h, { e =>
+        let n = std.num.min(e.out.len(), out.len())
+        let b: [u8] = e.out.view_range(0, n)
+        for i in 0..n { out[i] = b[i] }
+        n.to_u32()
+    }) ?? 0
+}
