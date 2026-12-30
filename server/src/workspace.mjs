@@ -191,7 +191,7 @@ export class Workspace {
     if (!Array.isArray(req.nodes) || req.nodes.some((/** @type {any} */ n) => typeof n !== 'string')) throw new Refusal('bad_request', '"nodes" must be a list of ids of screens.');
     const from = this.use(req.from), to = req.to === undefined ? null : this.use(req.to);
     if (from === to) throw new Refusal('bad_request', 'The screens are already in that project.');
-    const r = transfer({ from, to, nodes: req.nodes, move: !!req.move, make: (file, fill) => {
+    const r = transfer({ from, to, createEngine: this.o.createEngine, nodes: req.nodes, move: !!req.move, make: (file, fill) => {
       // The engine reads it once before it exists, so what is written can be opened.
       const res = new EngineHost(this.o.createEngine).call({ cmd: 'load', file });
       if (!res.ok) throw new Refusal(res.error.code, res.error.message);

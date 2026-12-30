@@ -8,6 +8,7 @@ import { hitTest, hitHandle, inMarquee } from './hit.js';
 import { snapLines, snapRect } from './snap.js';
 import { TYPE } from './dom.js';
 import { stack } from './fonts.js';
+import { isClosed, isInner } from './parts.js';
 
 let R, canvas, drag = null, space = false, holder;
 const local = e => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
@@ -92,7 +93,7 @@ function hitAt(p) {
 }
 /** Deepest frame under the pointer that is not being dragged. */
 function frameAt(w, except) {
-  return hitTest(doc().res, w, 0, n => n.type === 'frame' && !except?.has(n.id)) || '';
+  return hitTest(doc().res, w, 0, n => n.type === 'frame' && !except?.has(n.id) && !isClosed(doc().tree, n.id)) || '';
 }
 
 // ---------- gestures ----------
@@ -174,7 +175,7 @@ const GESTURE = {
     if (e.shiftKey) Math.abs(dx) > Math.abs(dy) ? dy = 0 : dx = 0;
     // Inside its own row or stack a layer changes place; it only goes into a sibling with Ctrl.
     const home = tree.byId.get(tree.byId.get(drag.ids[0]).parent);
-    const stays = T.isAuto(home) && !e.ctrlKey && G.contains(resById.get(home.id), w) && drag.ids.every(id => tree.byId.get(id).parent === home.id);
+    const stays = isInner(tree, drag.ids[0]) || T.isAuto(home) && !e.ctrlKey && G.contains(resById.get(home.id), w) && drag.ids.every(id => tree.byId.get(id).parent === home.id);
     drag.parent = stays ? home.id : frameAt(w, drag.moving);
     const auto = T.isAuto(tree.byId.get(drag.parent)), b = drag.box;
     R.overlay.guides = []; R.overlay.insert = null; drag.before = null;

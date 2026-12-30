@@ -182,8 +182,13 @@ export async function sendDialog(ids) {
     if (!r) return;
     d.close();
     const what = ids.length > 1 ? `${ids.length} pantallas` : `«${names[0]}»`;
-    if (move && !r.moved) return notify(`${what}: copiado a «${r.project.name}», pero no se pudo quitar de aquí.`, { bad: true });
-    notify(`${what}: ${move ? 'movido' : 'copiado'} a «${r.project.name}».`, { action: 'Abrir', run: () => { location.href = addressOf(r.project.id); } });
+    const more = [
+      r.components && `Con ${plural(r.components, 'componente que usa', 'componentes que usa')}.`,
+      r.kept && `${plural(r.kept, 'componente sigue', 'componentes siguen')} también aquí, porque se usa en otras pantallas.`,
+      r.detached && `Aquí, ${plural(r.detached, 'instancia ha pasado a ser una capa normal', 'instancias han pasado a ser capas normales')}, porque su componente se ha ido.`,
+    ].filter(Boolean).map(x => ` ${x}`).join('');
+    if (move && !r.moved && r.kept < ids.length) return notify(`${what}: copiado a «${r.project.name}», pero no se pudo quitar de aquí.`, { bad: true });
+    notify(`${what}: ${move ? 'movido' : 'copiado'} a «${r.project.name}».${more}`, { action: 'Abrir', run: () => { location.href = addressOf(r.project.id); } });
   }
 }
 
@@ -251,7 +256,7 @@ export async function splitDialog(id) {
       if (!r) break;
       done.push(r.project);
       groups = groups.filter(x => x !== g);
-      if (!r.moved) { notify(`«${r.project.name}» se ha creado, pero sus pantallas siguen también en «${from}».`, { bad: true }); break; }
+      if (!r.moved && r.kept < g.screens.length) { notify(`«${r.project.name}» se ha creado, pero sus pantallas siguen también en «${from}».`, { bad: true }); break; }
     }
     working = false;
     if (done.length < todo.length) { status.textContent = done.length ? `${plural(done.length, 'proyecto creado', 'proyectos creados')}. Lo demás sigue en su sitio.` : ''; return paint(); }

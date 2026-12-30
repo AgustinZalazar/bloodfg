@@ -5,6 +5,7 @@ import { isAuto, inAuto, freezeLayoutOps } from './tree.js';
 import { round2 } from './geometry.js';
 import { el, icon, menu, TYPE, plural } from './dom.js';
 import { picker, swatch } from './picker.js';
+import { componentSection } from './components.js';
 import { fontField, visualSections } from './props-visual.js';
 import { sendButton } from './projects.js';
 
@@ -78,6 +79,7 @@ function nodePanel(list) {
       icon(types.size === 1 ? list[0].type : 'several'),
       one ? textField({ k: 'name', label: 'Nombre', make: v => v.trim() && { name: v.trim() }, bare: true }) : countTitle(),
       sendButton(updates), visibleButton()),
+    componentSection({ section, updates, locked }),
     section('Posición y tamaño',
       some(placed)
         ? pair(plain('x', 'X', { f: placed }), plain('y', 'Y', { f: placed }))

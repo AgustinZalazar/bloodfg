@@ -31,7 +31,7 @@ pub struct Clip { pub x: f64, pub y: f64, pub x2: f64, pub y2: f64, pub r: f64 }
 
 /// The mode that applies: `hug` and `fill` act as `fixed` where they mean nothing, and a text with
 /// size 0 is automatic.
-priv fn effective(n: Node, s: Size, in_auto: bool, size: f64) -> Size {
+pub fn effective(n: Node, s: Size, in_auto: bool, size: f64) -> Size {
     match s {
         .Hug => if n.kind == Kind.Text || n.layout != Layout.None { Size.Hug } else { Size.Fixed }
         .Fill if in_auto => Size.Fill
@@ -249,16 +249,28 @@ priv fn rounded(x: f64) -> f64 { std.f64.round(x * 1000.0) / 1000.0 }
 
 priv fn put_px(mut o: std.bytes.Bytes, key: str, x: f64) { put_f64(mut o, key, rounded(x)) }
 
-pub fn put_resolved(t: Tree, mut o: std.bytes.Bytes) {
-    let all = resolve(t, NONE)
+pub fn put_resolved(t: Tree, mut o: std.bytes.Bytes) { put_boxes(t, NONE, true, mut o) }
+
+/// Everything that can be seen of one node and its content, whatever their ids and names are: two
+/// equal looks are the same picture.
+pub fn look(t: Tree, s: u32) -> str {
+    let o = std.bytes.Bytes.new()
+    put_boxes(t, s, false, mut o)
+    o.to_str() ?? ""
+}
+
+priv fn put_boxes(t: Tree, start: u32, names: bool, mut o: std.bytes.Bytes) {
+    let all = resolve(t, start)
     for b in all {
         let n = t.node(b)
         put_sep(mut o)
         o.push_byte('{')
-        put_str(mut o, "id", n.id)
-        put_str(mut o, "parent", t.id_of(t.slots[b.slot.to_u64()].parent))
+        if names {
+            put_str(mut o, "id", n.id)
+            put_str(mut o, "parent", t.id_of(t.slots[b.slot.to_u64()].parent))
+        }
         put_str(mut o, "type", n.kind.text())
-        put_str(mut o, "name", n.name)
+        if names { put_str(mut o, "name", n.name) }
         put_px(mut o, "x", b.x)
         put_px(mut o, "y", b.y)
         put_px(mut o, "w", b.w)

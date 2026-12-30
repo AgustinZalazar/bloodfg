@@ -493,3 +493,54 @@ dialog footer [role=status] { margin-right: auto; }
 .now[hidden] { display: none; }
 @keyframes working { to { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) { .now::before { animation: none; } }
+
+/* ---------- components ---------- */
+.part-tabs { display: flex; gap: 2px; padding: 0 6px 0 10px; }
+.part-tabs button { height: 26px; padding: 0 8px; font-weight: 600; color: var(--ink-3); }
+.part-tabs button:hover { background: var(--press); color: var(--ink); }
+.part-tabs [aria-selected=true] { color: var(--ink); background: var(--press); }
+#layers { align-content: start; }
+.layer.part > .icon { opacity: 1; color: var(--ink); }
+.layer.part.on > .icon { color: var(--hand); }
+.parts { grid-column: 1 / -1; align-self: stretch; overflow: auto; padding: 2px 6px 8px 8px; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.parts > .note { padding: 8px; font-size: var(--t-small); }
+.part-actions { position: sticky; top: -2px; z-index: 1; display: flex; gap: 6px; padding: 2px 2px 8px 8px; background: var(--desk); }
+.part-actions .small { gap: 6px; padding: 0 9px; }
+.part-actions .icon { width: 14px; height: 14px; }
+.by-agent { flex: 1; justify-content: center; color: var(--machine); background: var(--machine-tint); }
+.by-agent:hover:not(:disabled) { background: var(--machine-tint); box-shadow: 0 0 0 1px var(--machine-line); }
+.by-agent:disabled { color: var(--ink-off); background: var(--press); }
+.part-row { position: relative; display: flex; align-items: center; border-radius: var(--r-control); }
+.part-row:hover { background: var(--press); }
+.part-item { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 4px 4px 4px 6px; text-align: left; touch-action: none; }
+.part-row.sub { margin-left: 18px; }
+.part-text { min-width: 0; display: grid; }
+.part-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.part-text small { color: var(--ink-3); font-size: var(--t-tiny); }
+.part-row > .tool { width: 24px; order: 3; }
+.part-row > .twist { width: 22px; height: 28px; padding: 0; display: grid; place-items: center; color: var(--ink-3); order: 2; }
+.part-row > .twist .icon { width: 12px; height: 12px; }
+.part-row > button:not(.part-item):hover { background: var(--press-more); color: var(--ink); }
+.part-rename { margin: 8px 4px; }
+.thumb { flex: none; width: 56px; height: 40px; border-radius: 6px; box-shadow: 0 0 0 1px var(--line-strong); }
+.part-ghost { position: fixed; left: 0; top: 0; z-index: 20; pointer-events: none; opacity: .85; filter: drop-shadow(0 6px 14px rgba(0, 0, 0, .3)); }
+.part-props:empty { display: none; }
+.part-props + .group, .part-props .group { border-top: 1px solid var(--line); padding-top: 12px; }
+.who + .part-props .group { border-top: 0; padding-top: 4px; }
+.part-props .group h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.part-props .note { font-size: var(--t-small); }
+.part-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+.part-props .small { justify-content: center; gap: 6px; padding: 0 6px; font-size: var(--t-small); }
+.part-props .small .icon { width: 14px; height: 14px; }
+.property { display: grid; gap: 4px; padding-bottom: 4px; }
+.property-name, .property-value { display: flex; align-items: center; }
+.property-name input { font-weight: 600; }
+.property-value { padding-left: 14px; }
+.property .tool { width: 26px; }
+.property .tool .icon { width: 13px; height: 13px; }
+.ask-box { margin: auto; width: min(400px, 92vw); padding: 20px; border: 0; border-radius: var(--r-well); background: var(--float); color: var(--ink); box-shadow: var(--lift); }
+.ask-box::backdrop { background: rgba(10, 11, 13, .4); }
+.ask-box h2 { font-size: var(--t-title); margin-bottom: 8px; overflow-wrap: anywhere; }
+.ask-box p { color: var(--ink-2); text-wrap: pretty; }
+.ask-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+@media (forced-colors: active) { .part-tabs [aria-selected=true] { outline: 2px solid Highlight; outline-offset: -2px; } }

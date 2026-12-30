@@ -4,6 +4,7 @@ import * as G from '../js/geometry.js';
 import { snapLines, snapRect } from '../js/snap.js';
 import { hitTest, hitHandle, inMarquee } from '../js/hit.js';
 import * as T from '../js/tree.js';
+import * as P from '../js/parts.js';
 import { hexToHsva, hsvaToHex, parseHex } from '../js/color.js';
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
@@ -131,4 +132,29 @@ test('copy and paste: new ids, hierarchy, and foreign text rejected', () => {
 test('colour survives the round trip', () => {
   for (const c of ['#4f46e5', '#000000', '#ffffff', '#12ab9f80', '#ff0001']) assert.equal(hsvaToHex(hexToHsva(c)), c);
   assert.equal(parseHex('abc'), '#aabbcc'); assert.equal(parseHex('#12'), null);
+});
+
+const F = (id, parent = '', extra = {}) => N(id, parent, { type: 'frame', name: id, component: '', variant: '', source: '', overrides: '', ...extra });
+const variants = () => T.buildTree([F('set', '', { component: 'set', layout: 'col' }), ...[['a', 'E=on, S=big'], ['b', 'E=off, S=big'], ['c', 'E=off, S=small']].map(([id, variant]) => F(id, 'set', { component: 'main', variant })), F('i', '', { source: 'a' }), F('k', 'i', { source: 'a1' })]);
+test('components: what each layer is', () => {
+  const t = variants(), d = { tree: t, nodes: [...t.byId.values()] };
+  assert.deepEqual(['set', 'a', 'i', 'k'].map(id => P.roleOf(t, t.byId.get(id))), ['set', 'variant', 'instance', '']);
+  assert.equal(P.instanceOf(t, 'k').id, 'i'); assert.ok(P.isInner(t, 'k') && P.isClosed(t, 'i') && P.isClosed(t, 'set') && !P.isClosed(t, 'a'));
+  assert.deepEqual(P.listParts(d).map(p => [p.id, p.uses, p.variants.length]), [['set', 1, 3]]);
+  assert.deepEqual(P.usedOutside(t, d.nodes, ['a']), [{ name: 'a', uses: 1 }]); assert.deepEqual(P.usedOutside(t, d.nodes, ['a', 'i']), []);
+  assert.deepEqual(P.deleteOps(t, ['k', 'a']), [{ op: 'update', id: 'k', set: { visible: false } }, { op: 'delete', id: 'a', detach: true }]); assert.deepEqual(P.deleteOps(t, ['i']), [{ op: 'delete', id: 'i' }]);
+});
+test('variants: choosing, repeating and the next free one', () => {
+  const t = variants();
+  assert.deepEqual(P.propertiesOf(t, 'set'), [{ name: 'E', values: ['on', 'off'] }, { name: 'S', values: ['big', 'small'] }]);
+  assert.equal(P.chooseVariant(t, 'set', 'E=on, S=big', 'E', 'off').id, 'b'); const far = P.chooseVariant(t, 'set', 'E=on, S=big', 'S', 'small'); assert.deepEqual([far.id, far.exact], ['c', false]);
+  assert.equal(P.freeVariant(t, 'set', 'E=on, S=big'), 'E=normal, S=big');
+  assert.equal(P.clash(t, 'set', l => l.filter(x => x[0] !== 'S')), 'off'); assert.equal(P.clash(t, 'set', l => l), '');
+});
+test('pasting components: a copy is an instance, what was cut goes on being one', () => {
+  const t = T.buildTree([F('m', '', { component: 'main' }), F('m1', 'm'), F('u', '', { source: 'm' }), F('u1', 'u', { source: 'm1', overrides: 'x' })]), res = new Map([...t.byId]);
+  const paste = (ids, into) => T.pasteOps(T.copyNodes(t, res, ids), '', { x: 0, y: 0 }, false, 5, 5, {}, into).ops.map(o => [o.node.component, o.node.source, o.node.overrides]);
+  assert.deepEqual(paste(['m', 'u'], t), [['', 'm', ''], ['', 'm1', ''], ['', 'm', ''], ['', 'm1', 'x']]);
+  const gone = T.pasteOps(T.copyNodes(t, res, ['m', 'u']), '', { x: 0, y: 0 }, false, 0, 0, {}, T.buildTree([])).ops.map(o => o.node);
+  assert.equal(gone[0].component, 'main'); assert.deepEqual([gone[2].source, gone[3].source], [gone[0].id, gone[1].id]);
 });

@@ -63,7 +63,7 @@ export class Project {
         if (['start', 'done', 'error'].includes(ev.k)) shared.changed(id);
       },
       imageCount: () => this.assets.list().length,
-      describe: (draft, selection, prompt) => { const d = this.engine.call({ cmd: 'doc', target: draft }); return d.ok ? describe(d, selection, prompt) : ''; },
+      describe: (draft, selection, prompt, task) => { const d = this.engine.call({ cmd: 'doc', target: draft }); return d.ok ? describe(d, selection, prompt, task) : ''; },
     });
     ready = true;
   }

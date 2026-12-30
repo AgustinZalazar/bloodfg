@@ -21,6 +21,8 @@ cd engine && sh ../scripts/blood.sh test    # solo las pruebas de Blood
 | `model.blood` | Nodo, validación de campos y su JSON |
 | `tree.blood` | Árbol; cada cambio devuelve su inverso, y con eso funcionan deshacer, rehacer y la reversión de un `apply` fallido |
 | `ops.blood` | Operaciones de `apply` y carga de archivos |
+| `links.blood` | Componentes e instancias: seguir al principal, cambios propios, cambiar, separar, convertir |
+| `variants.blood` | Variantes: grupos, propiedades y valores |
 | `text.blood`, `widths.blood` | Medición y corte de texto con los anchos de Arial (tabla generada) |
 | `fonts.blood`, `icons.blood` | Fuentes e iconos incluidos (generados por `scripts/make-fonts.mjs` y `scripts/make-icons.mjs`) |
 | `paint.blood` | Degradados y sombras |
@@ -38,5 +40,8 @@ cd engine && sh ../scripts/blood.sh test    # solo las pruebas de Blood
 - Un texto `hug` ignora `w` y `h`. Para que corte líneas necesita `sizeW` `fixed` (con `w` mayor que 0) o `fill`.
 - `hug` y `fill` se validan al asignarlos. Si después cambia el layout y dejan de tener sentido, actúan como `fixed`.
 - Los nodos ocultos no ocupan lugar en el auto-layout.
+- Una instancia está hecha de nodos comunes que siguen a los de su componente (`source`). Después de cada operación, `follow` pone al día las instancias de los componentes tocados, primero los que están dentro de otros. Por eso el auto-layout, la exportación y el dibujo no distinguen una instancia.
+- Los ids de las capas nuevas de una instancia salen de pares `instancia/capa`, así un borrador aceptado da los mismos ids aunque el documento haya cambiado.
+- `convert` compara el árbol resuelto antes y después, y falla si algo cambiaría. Acepta piezas de hasta 400 nodos.
 
 Límite conocido: si un marco `fill` se queda sin espacio, el motor lo reduce a 0, pero el HTML exportado conserva su relleno.

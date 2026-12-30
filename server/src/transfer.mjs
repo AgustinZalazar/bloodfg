@@ -3,18 +3,20 @@
 // Nodes are copied whole: nothing here lists their fields, so new ones travel by themselves. What
 // has a meaning in the document is found by its form: "$token" and the id of an image, in any
 // string at any depth, except in FREE keys. Only REFS hold the id of another node.
+// An instance needs its component: the ones that stay outside the screens are copied beside them.
 import { Assets } from './assets.mjs';
 import { Refusal } from './refusal.mjs';
+import { EngineHost } from './engine.mjs';
 
 /** What a person wrote, or names of other things. "$primary" there is only text. */
-const FREE = new Set(['id', 'type', 'name', 'text', 'icon', 'font']);
+const FREE = new Set(['id', 'type', 'name', 'text', 'icon', 'font', 'variant']);
 /**
- * Fields with the id of another node, which follow it when it gets another id. A field that points
- * outside its own screen also needs the node it points to: that one has to be added in `withInside`.
+ * Fields with the id of another node, which follow it when it gets another id. `source` may point
+ * outside its own screen: see `componentsOf`.
  */
-const REFS = ['parent'];
+const REFS = ['parent', 'source'];
 const TOKEN = /\$([\w-]+)/g, IMAGE = /^[0-9a-f]{32}$/;
-const MAX_OPS = 500, APART = 160;
+const MAX_OPS = 6000, APART = 160;
 
 /** @typedef {{ nodes: any[], tokens: Record<string, string> }} Doc nodes with parents before children */
 
@@ -33,6 +35,35 @@ export function withInside(doc, roots) {
   return doc.nodes.filter(n => inside.has(n.id));
 }
 
+/**
+ * The components, or whole groups of variants, that these nodes follow and are not among them, with
+ * the ones that those need in turn. @param {Doc} doc @param {any[]} picked @returns {string[]}
+ */
+export function componentsOf(doc, picked) {
+  const byId = new Map(doc.nodes.map(n => [n.id, n])), have = new Set(picked.map(n => n.id));
+  /** @type {string[]} */
+  const found = [];
+  for (let next = picked; next.length;) {
+    /** @type {Set<string>} */
+    const roots = new Set();
+    for (const n of next) {
+      if (!n.source || have.has(n.source)) continue;
+      let c = byId.get(n.source);
+      while (c && c.component !== 'main') c = byId.get(c.parent);
+      if (c?.variant) c = byId.get(c.parent);
+      if (c && !have.has(c.id)) roots.add(c.id);
+    }
+    next = withInside(doc, [...roots]).filter(n => !have.has(n.id));
+    for (const n of next) have.add(n.id);
+    found.push(...roots);
+  }
+  // One that was found first can be inside another.
+  return found.filter(id => {
+    for (let p = byId.get(byId.get(id)?.parent); p; p = byId.get(p.parent)) if (found.includes(p.id)) return false;
+    return true;
+  });
+}
+
 /** Tokens and possible images of some nodes. @param {any[]} nodes @param {Record<string, string>} tokens */
 export function uses(nodes, tokens) {
   /** @type {{ tokens: Set<string>, images: Set<string> }} */
@@ -48,7 +79,7 @@ export function uses(nodes, tokens) {
 }
 
 /**
- * Which screens belong together: the ones that share a token or an image, directly or through others.
+ * Which screens belong together: the ones that share a token, an image or a component, directly or through others.
  * @param {Doc} doc @returns {{ id: string, name: string, type: string, group: number }[]}
  */
 export function screensOf(doc) {
@@ -57,8 +88,9 @@ export function screensOf(doc) {
   const first = new Map();
   const top = (/** @type {number} */ i) => { while (group[i] !== i) i = group[i]; return i; };
   roots.forEach((r, i) => {
-    const u = uses(withInside(doc, [r.id]), doc.tokens);
-    for (const key of [...[...u.tokens].map(t => `$${t}`), ...u.images]) {
+    const mine = withInside(doc, [r.id]), u = uses(mine, doc.tokens);
+    const parts = mine.flatMap(n => [...(n.component === 'main' ? [`#${n.id}`] : []), ...(n.source ? [`#${n.source}`] : [])]);
+    for (const key of [...[...u.tokens].map(t => `$${t}`), ...u.images, ...parts]) {
       const other = first.get(key);
       if (other === undefined) first.set(key, i);
       else { const [a, b] = [top(other), top(i)].sort((x, y) => x - y); group[b] = a; }
@@ -76,9 +108,32 @@ function freeName(taken, name) {
 /**
  * What has to be added to `to` so that those screens of `from` look the same there. Changes nothing.
  * @param {Doc} from @param {string[]} roots @param {Doc} to @param {{ dx: number, dy: number }} [shift]
+ * @param {any[]} [seen] resolved nodes of `from`, to place the components that come along
  */
-export function plan(from, roots, to, { dx, dy } = { dx: 0, dy: 0 }) {
-  const picked = withInside(from, roots), used = uses(picked, from.tokens);
+export function plan(from, roots, to, shift = { dx: 0, dy: 0 }, seen = []) {
+  const along = componentsOf(from, withInside(from, roots)), first = build(from, roots, along, to, shift, seen);
+  // The destination may have the same component from an earlier time: the instances follow that one.
+  const there = new Map(to.nodes.map(n => [n.id, n]));
+  const key = (/** @type {any} */ n, /** @type {boolean} */ top) => JSON.stringify(top ? { ...n, x: 0, y: 0, parent: '' } : n);
+  const known = new Set(along.filter(id => {
+    const mine = first.originals.filter(o => o.top === id);
+    return mine.length === withInside(to, [id]).length && mine.every(({ copy: c }) => there.has(c.id) && key(c, c.id === id) === key(there.get(c.id), c.id === id));
+  }));
+  // What such a component needs has to be there too, or it would come twice.
+  for (let again = true; again;) {
+    again = false;
+    for (const id of known) if (componentsOf(from, withInside(from, [id])).some(c => along.includes(c) && !known.has(c))) { known.delete(id); again = true; }
+  }
+  return known.size ? build(from, roots, along.filter(id => !known.has(id)), to, shift, seen) : first;
+}
+
+/**
+ * @param {Doc} from @param {string[]} roots @param {string[]} along components that come too @param {Doc} to
+ * @param {{ dx: number, dy: number }} shift @param {any[]} seen
+ */
+function build(from, roots, along, to, { dx, dy }, seen) {
+  const tops = [...roots, ...along], box = new Map(seen.map(n => [n.id, n])), at = (/** @type {any} */ n) => box.get(n.id) ?? n;
+  const picked = withInside(from, tops), used = uses(picked, from.tokens);
   /** @type {Record<string, string>} */
   const tokens = {};
   /** @type {Record<string, string>} */
@@ -104,14 +159,31 @@ export function plan(from, roots, to, { dx, dy } = { dx: 0, dy: 0 }) {
     taken.add(id);
     ids.set(n.id, id);
   }
+  const chosen = picked.filter(n => roots.includes(n.id)).map(at), up = Math.min(...chosen.map(b => b.y));
+  let right = Math.max(...chosen.map(b => b.x + b.w)) + APART;
+  /** @type {Map<string, string>} */
+  const topOf = new Map();
+  /** With the ids that they had. @type {{ copy: any, top: string }[]} */
+  const originals = [];
   const nodes = picked.map(n => {
     const copy = map(n, s => s.replace(TOKEN, (whole, name) => (Object.hasOwn(renamed, name) ? `$${renamed[name]}` : whole)));
+    const top = tops.includes(n.id) ? n.id : /** @type {string} */ (topOf.get(n.parent));
+    topOf.set(n.id, top);
+    if (along.includes(n.id)) {
+      const b = at(n);
+      Object.assign(copy, { parent: '', x: round(right + dx), y: round(up + dy) });
+      right += b.w + APART;
+      // It was inside a screen: "fill" means nothing on the page.
+      if (n.parent && n.sizeW === 'fill') Object.assign(copy, { sizeW: 'fixed', w: round(b.w) });
+      if (n.parent && n.sizeH === 'fill') Object.assign(copy, { sizeH: 'fixed', h: round(b.h) });
+    }
+    originals.push({ copy: { ...copy }, top });
     copy.id = ids.get(n.id);
     for (const k of REFS) if (ids.has(copy[k])) copy[k] = ids.get(copy[k]);
     if (roots.includes(n.id)) { copy.x = round(n.x + dx); copy.y = round(n.y + dy); }
     return copy;
   });
-  return { nodes, tokens, renamed, images: [...used.images], roots: roots.map(r => /** @type {string} */ (ids.get(r))) };
+  return { nodes, originals, along, tokens, renamed, images: [...used.images], roots: roots.map(r => /** @type {string} */ (ids.get(r))) };
 }
 const round = (/** @type {number} */ v) => Math.round(v * 100) / 100;
 
@@ -138,16 +210,22 @@ function boxes(doc, res, only) {
  * @param {import('./project.mjs').Project} o.from
  * @param {import('./project.mjs').Project | null} o.to null = create one with `make`
  * @param {(file: any, fill: (dir: string) => void) => { id: string, name: string }} o.make
+ * @param {() => import('./engine.mjs').RawEngine} o.createEngine
  * @param {string[]} o.nodes
  * @param {boolean} o.move
  */
-export function transfer({ from, to, make, nodes: wanted, move }) {
+export function transfer({ from, to, make, createEngine, nodes: wanted, move }) {
   const source = from.ask({ cmd: 'doc' });
   /** @type {string[]} */
   const roots = source.nodes.filter((/** @type {any} */ n) => !n.parent && wanted.includes(n.id)).map((/** @type {any} */ n) => n.id);
   if (!roots.length) throw new Refusal('unknown_node', 'None of those screens is in the project any more.');
   if (roots.length > MAX_OPS) throw new Refusal('limit', `At most ${MAX_OPS} screens at once.`);
-  const coming = boxes(source, from.ask({ cmd: 'resolve' }).nodes, roots);
+  const seen = from.ask({ cmd: 'resolve' }).nodes, coming = boxes(source, seen, roots);
+  const opsOf = (/** @type {ReturnType<typeof plan>} */ q) => {
+    const ops = [...Object.entries(q.tokens).map(([k, value]) => ({ op: 'token_set', name: k, value })), ...q.nodes.map(node => ({ op: 'create', node }))];
+    if (ops.length > MAX_OPS) throw new Refusal('limit', 'That is too much at once. Send fewer screens.');
+    return ops;
+  };
   const bring = (/** @type {string[]} */ ids, /** @type {Assets} */ into) => {
     for (const id of ids) {
       const file = from.assets.read(id);
@@ -159,40 +237,52 @@ export function transfer({ from, to, make, nodes: wanted, move }) {
 
   let p, target;
   if (!to) {
-    const fresh = p = plan(source, roots, { nodes: [], tokens: {} }, placeBeside(coming, []));
-    target = make({ version: 1, nodes: p.nodes, tokens: p.tokens }, dir => bring(fresh.images, new Assets(dir)));
+    const fresh = p = plan(source, roots, { nodes: [], tokens: {} }, placeBeside(coming, []), seen);
+    // Created and not loaded: a link that no longer holds is dropped instead of refused.
+    const engine = new EngineHost(createEngine), made = engine.call({ cmd: 'apply', label: 'x', ops: opsOf(fresh) });
+    if (!made.ok) throw new Refusal(made.error.code, made.error.message);
+    target = make(engine.call({ cmd: 'save' }).file, dir => bring(fresh.images, new Assets(dir)));
   } else {
     const there = to.ask({ cmd: 'doc' });
-    p = plan(source, roots, there, placeBeside(coming, boxes(there, to.ask({ cmd: 'resolve' }).nodes)));
+    p = plan(source, roots, there, placeBeside(coming, boxes(there, to.ask({ cmd: 'resolve' }).nodes)), seen);
     bring(p.images, to.assets);
-    const ops = [...Object.entries(p.tokens).map(([k, value]) => ({ op: 'token_set', name: k, value })), ...p.nodes.map(node => ({ op: 'create', node }))];
-    let steps = 0;
-    const back = () => { for (; steps > 0; steps--) to.change({ cmd: 'undo' }); };
-    for (let i = 0; i < ops.length; i += MAX_OPS) {
-      const r = to.change({ cmd: 'apply', label: `Traer de ${from.name}`, ops: ops.slice(i, i + MAX_OPS) });
-      if (!r.ok) {
-        if (r.error.code !== 'engine_crash') back(); // a crash already went back to the last save
-        throw new Refusal(r.error.code, r.error.message);
-      }
-      steps++;
-    }
+    // In one step: the layers of an instance have to arrive together, and one Ctrl+Z takes it all back.
+    const r = to.change({ cmd: 'apply', label: `Traer de ${from.name}`, ops: opsOf(p) });
+    if (!r.ok) throw new Refusal(r.error.code, r.error.message);
     try {
       to.store.flush();
       if (to.store.dirtySince) throw new Error('the engine did not answer');
     } catch (e) {
-      back();
+      to.change({ cmd: 'undo' });
       throw new Refusal('not_saved', `The other project could not be saved, so nothing was moved: ${/** @type {Error} */ (e).message}`);
     }
     target = { id: to.id, name: to.name };
   }
 
-  const result = { ok: true, project: target, nodes: p.roots, renamed: p.renamed, layers: p.nodes.length, moved: false };
+  const result = { ok: true, project: target, nodes: p.roots, renamed: p.renamed, layers: p.nodes.length, components: p.along.length, kept: 0, detached: 0, moved: false };
   if (!move) return result;
   // Tokens that nothing else uses go with them; undo brings them back too. An open draft may still want them.
-  const leaving = withInside(source, roots), left = new Set(leaving);
+  // A component that the rest still uses stays when it is a screen by itself. Inside a screen that
+  // leaves it cannot, so its instances here become ordinary layers that look the same.
+  const byId = new Map(source.nodes.map((/** @type {any} */ n) => [n.id, n]));
+  const outside = (/** @type {string[]} */ list) => {
+    const go = new Set(withInside(source, list).map(n => n.id));
+    return source.nodes.filter((/** @type {any} */ n) => n.source && !go.has(n.id) && go.has(n.source) && !byId.get(n.parent)?.source);
+  };
+  const screenOf = (/** @type {string} */ id) => { let n = byId.get(id); while (n.parent) n = byId.get(n.parent); return n.id; };
+  let going = roots;
+  for (let before = -1; before !== going.length;) {
+    before = going.length;
+    const used = new Set(outside(going).map((/** @type {any} */ n) => screenOf(n.source)));
+    going = going.filter(id => !(byId.get(id).component && used.has(id)));
+  }
+  result.kept = roots.length - going.length;
+  result.detached = outside(going).length;
+  if (!going.length) return result;
+  const leaving = withInside(source, going), left = new Set(leaving);
   const rest = uses(source.nodes.filter((/** @type {any} */ n) => !left.has(n)), source.tokens).tokens;
   const alone = from.ask({ cmd: 'draft_list' }).drafts.length ? [] : [...uses(leaving, source.tokens).tokens].filter(t => !rest.has(t));
-  const label = `Enviar a ${target.name}`, gone = roots.map(id => ({ op: 'delete', id }));
+  const label = `Enviar a ${target.name}`, gone = going.map(id => ({ op: 'delete', id, ...(result.detached ? { detach: true } : {}) }));
   const drop = alone.slice(0, MAX_OPS - gone.length).map(t => ({ op: 'token_delete', name: t }));
   let r = from.change({ cmd: 'apply', label, ops: [...gone, ...drop] });
   if (!r.ok && drop.length) r = from.change({ cmd: 'apply', label, ops: gone });

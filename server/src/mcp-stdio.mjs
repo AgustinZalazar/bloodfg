@@ -7,7 +7,8 @@ import { DESIGN_GUIDE } from './design-guide.mjs';
 import { inspect } from './inspect.mjs';
 import { ICON_NAMES } from './icons.mjs';
 import { FONT_NAMES, tidy } from './visual.mjs';
-import { compact, DATA_NOTE, outline, subtree } from './context.mjs';
+import { compactAll, DATA_NOTE, linksNote, outline, subtree } from './context.mjs';
+import { componentOp, engineNode, instanceOp, makeComponents } from './components.mjs';
 
 const BIG = 150; // nodes; reading more than this at once costs many seconds
 
@@ -81,6 +82,7 @@ const nodeInput = z.strictObject({
   type: z.enum(['frame', 'rect', 'ellipse', 'text', 'icon']).describe('icon = a line icon named by "icon", 24x24 by default, colored by fill, strokeW is its line weight (default 2); frame = container and the only type with children (cards, buttons, inputs, rows, screens); rect and ellipse = plain shapes; text'),
   parent: z.string().optional().describe('Id of the frame that contains it: an existing one or one listed earlier in this call. "" or missing = top level of the page'),
   index: z.number().int().min(0).optional().describe('Position among its siblings, 0 = first / at the back. Default: last / on top'),
+  component: z.boolean().optional().describe('true on a frame that will be repeated: it becomes a component, to place again with create_instances'),
   ...z.object(fields).partial().shape,
 });
 const setInput = z.strictObject(z.object(fields).partial().shape);
@@ -120,7 +122,8 @@ tool('get_document', 'Read the document',
     const { nodes, tokens } = await getDoc();
     if (root) mustExist(nodes, root);
     else if (nodes.length > BIG) return { note: `${DATA_NOTE} This is an outline of ${nodes.length} nodes ("inside" = how many each one holds). Call again with the id of the only part you need.`, tokens, outline: outline(nodes, 2) };
-    return { note: DATA_NOTE, tokens, nodes: (root ? subtree(nodes, [root]) : nodes).map(compact) };
+    const list = root ? subtree(nodes, [root]) : nodes;
+    return { note: DATA_NOTE + linksNote(list), tokens, nodes: compactAll(list) };
   });
 
 tool('get_selection', 'Read the selection',
@@ -131,7 +134,8 @@ tool('get_selection', 'Read the selection',
     const { nodes } = await getDoc();
     const selected = wanted.filter(w => nodes.some((/** @type {any} */ n) => n.id === w));
     if (!selected.length) return 'Nothing is selected.';
-    return { note: DATA_NOTE, selected, nodes: subtree(nodes, selected).map(compact) };
+    const list = subtree(nodes, selected);
+    return { note: DATA_NOTE + linksNote(list), selected, nodes: compactAll(list) };
   });
 
 tool('inspect_layout', 'Check the result',
@@ -179,7 +183,7 @@ Build with auto-layout: frames with layout "row" or "col", gap and padding, "fil
 Example (the structure, not a look to copy): {"nodes":[{"id":"stop","type":"frame","name":"Bus stop","w":360,"sizeH":"hug","layout":"col","gap":12,"padX":24,"padY":24,"fill":"$surface","stroke":"$border"},{"type":"text","name":"Stop name","parent":"stop","text":"Market square","fontSize":20,"fontWeight":700,"fill":"$text"},{"type":"text","name":"Next bus","parent":"stop","text":"Line 4 in 6 minutes","sizeW":"fill","fill":"$muted"}]}`,
   { nodes: z.array(nodeInput).min(1).max(500).describe('In drawing order: later siblings are placed after (in a row/col) or on top') }, {},
   async ({ nodes }) => {
-    const changed = new Map(), tidied = nodes.map((/** @type {any} */ n) => tidy(n, changed));
+    const changed = new Map(), tidied = nodes.map((/** @type {any} */ n) => tidy(engineNode(n), changed));
     const { ids } = await apply(`Create ${nodes.length === 1 ? nodes[0].name ?? nodes[0].type : `${nodes.length} nodes`}`,
       tidied.map((/** @type {any} */ { index, ...node }) => ({ op: 'create', node, ...(index === undefined ? {} : { index }) })));
     return { created: ids, ...setNote(changed), next: 'Go on with the next section, or call inspect_layout if this was the last one.' };
@@ -202,13 +206,13 @@ tool('move_node', 'Move a node', 'Moves a node, with its content, to another par
   async input => ({ moved: (await apply('Move', [{ op: 'move', ...input }])).ids[0] }));
 
 tool('delete_nodes', 'Delete nodes', 'Deletes nodes and everything inside them. List only the outermost ones.',
-  { ids: z.array(id).min(1).max(500) }, { destructive: true },
-  async ({ ids }) => {
-    await apply(`Delete ${ids.length} node${ids.length === 1 ? '' : 's'}`, ids.map((/** @type {string} */ i) => ({ op: 'delete', id: i })));
+  { ids: z.array(id).min(1).max(500), detach: z.boolean().optional().describe('For a component in use: turn its instances into ordinary nodes, which look the same, and then delete it') }, { destructive: true },
+  async ({ ids, detach }) => {
+    await apply(`Delete ${ids.length} node${ids.length === 1 ? '' : 's'}`, ids.map((/** @type {string} */ i) => ({ op: 'delete', id: i, ...(detach ? { detach } : {}) })));
     return { deleted: ids };
   });
 
-tool('duplicate_node', 'Duplicate a node', 'Copies a node and everything inside it, next to the original in the same parent. Useful for list items and cards: build one well, duplicate it, then change the texts of the copy with update_nodes.',
+tool('duplicate_node', 'Duplicate a node', 'Copies a node and everything inside it, next to the original in the same parent. For something that repeats use a component and create_instances instead.',
   {
     id, newId: id.optional().describe('Id for the copy. The nodes inside get generated ids'),
     dx: z.number().optional().describe('Horizontal offset in px (ignored inside a row/col parent)'),
@@ -231,6 +235,49 @@ tool('set_tokens', 'Define color tokens',
     await apply('Set color tokens', [...set.map((/** @type {any} */ t) => ({ op: 'token_set', ...t })), ...del.map((/** @type {string} */ name) => ({ op: 'token_delete', name }))]);
     return { tokens: (await getDoc()).tokens };
   });
+
+// ---- components ---------------------------------------------------------------------------
+const list = (/** @type {any} */ item) => z.array(item).min(1).max(200);
+tool('create_instances', 'Place instances of components',
+  'Places copies of components that go on following them. Send many in one call, each with only what is different in it.\nExample: {"instances":[{"component":"stop","parent":"stops","changes":[{"layer":"stop-name","set":{"text":"North gate"}}]},{"component":"stop","parent":"stops","variant":"State=closed"}]}',
+  { instances: list(z.strictObject({
+    component: id.describe('Id of the component'), variant: z.string().max(700).optional().describe('Only if it has variants: "Property=value", several separated by commas'),
+    id: id.optional(), parent: z.string().optional().describe('Id of the frame that will contain it; "" or missing = top level'), index: z.number().int().min(0).optional(),
+    x: z.number().optional(), y: z.number().optional(), set: setInput.optional().describe('Changes of the instance itself, for example its width'),
+    changes: list(z.strictObject({ layer: id.describe('Id of the node inside the component'), set: setInput })).optional().describe('Changes of its layers'),
+  })) }, {},
+  async ({ instances }) => {
+    const changed = new Map(), clean = (/** @type {any} */ i) => ({ ...i, ...(i.set ? { set: tidy(i.set, changed) } : {}), ...(i.changes ? { changes: i.changes.map((/** @type {any} */ c) => ({ ...c, set: tidy(c.set, changed) })) } : {}) });
+    return { created: (await apply(`Place ${instances.length} instances`, instances.map((/** @type {any} */ i) => instanceOp(clean(i))))).ids, ...setNote(changed) };
+  });
+
+const pieces = z.array(id).min(1).max(200).describe('The pieces, all with the same layers in the same order; some may lack a layer');
+tool('make_components', 'Turn repeated pieces into components',
+  'Turns existing nodes that repeat (cards, rows, tabs, buttons) into one component and its instances, keeping the differences of each one. It never changes how the design looks: a piece that would is left as it was and reported. Prefer it over drawing again. Give "ids", or "variants" when the pieces come in states or kinds.\nExample: {"components":[{"name":"Bus stop","ids":["s1","s2","s3"]},{"name":"Tab","variants":[{"variant":"State=active","ids":["t1"]},{"variant":"State=normal","ids":["t2","t3"]}]}]}',
+  { components: z.array(z.strictObject({
+    name: z.string().min(1).max(200), ids: pieces.optional(),
+    variants: z.array(z.strictObject({ variant: z.string().min(3).max(700).describe('"Property=value", several separated by commas; the same properties in every variant'), ids: pieces })).min(1).max(30).optional(),
+  })).min(1).max(40) }, {},
+  async ({ components }) => {
+    if (components.some((/** @type {any} */ c) => !c.ids === !c.variants)) throw new ToolError('bad_request: give each component either "ids" or "variants".');
+    return makeComponents(components, { doc: getDoc, resolve: () => engine({ cmd: 'resolve', target: DRAFT }), apply });
+  });
+
+const ACTIONS = /** @type {const} */ (['swap', 'reset', 'detach', 'make', 'group_variants', 'new_variant', 'set_values', 'add_property', 'rename_property', 'rename_value', 'delete_property', 'delete_value']);
+tool('edit_components', 'Edit components and variants',
+  `Changes the links, not the drawing: to change every instance use update_nodes on the component. Actions and what they need:
+- swap: id (an instance), component and/or variant. Layers with the same name and type keep their texts and colors
+- reset: id (an instance or a layer in it), forgets its changes. detach: id, an instance becomes ordinary nodes
+- make: id (a frame), name. The frame becomes a component
+- group_variants: ids (components), name, values (one "State=active" per id). They become variants of one component. With id, adds them to that group
+- new_variant: component (the variant to copy), variant ("State=disabled"), id for the new one. Then change it with update_nodes
+- set_values: id (a variant), variant. add_property: id (the group), name, value (for the variants there are)
+- rename_property: id, name, to. rename_value: id, name, value, to. delete_property: id, name. delete_value: id, name, value, deletes its variants`,
+  { changes: list(z.strictObject({
+    action: z.enum(ACTIONS), id: id.optional(), component: id.optional(), variant: z.string().max(700).optional(), name: z.string().max(200).optional(), ids: z.array(id).min(1).max(100).optional(),
+    values: z.array(z.string().max(700)).optional(), value: z.string().max(80).optional(), to: z.string().max(80).optional(), detach: z.boolean().optional().describe('delete_value: first turn the instances into ordinary nodes'),
+  })) }, {},
+  async ({ changes }) => ({ changed: (await apply('Edit components', changes.map(componentOp))).ids }));
 
 await server.connect(new StdioServerTransport());
 process.stdin.on('close', () => process.exit(0)); // the client is gone

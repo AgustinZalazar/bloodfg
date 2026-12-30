@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { crashAt, engines, open, tmp } from './helpers.mjs';
 import { encode } from './png.mjs';
-import { plan, screensOf, uses, withInside } from '../src/transfer.mjs';
+import { componentsOf, plan, screensOf, uses, withInside } from '../src/transfer.mjs';
 
 const make = await engines();
 const work = t => { const d = tmp(); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return open(t, d, make); };
@@ -139,7 +139,7 @@ test('a big screen travels whole, and what cannot be written there changes nothi
   const q = project(w, 'Destino', [create('mine')]), before = doc(q);
   const call = q.engine.call.bind(q.engine);
   let n = 0;
-  q.engine.call = r => (r.cmd === 'apply' && ++n === 3 ? { ok: false, error: { code: 'limit', message: 'No room.' } } : call(r));
+  q.engine.call = r => (r.cmd === 'apply' && ++n === 1 ? { ok: false, error: { code: 'limit', message: 'No room.' } } : call(r));
   const no = w.manage({ cmd: 'transfer', from: p.id, to: q.id, nodes: ['big'], move: true });
   assert.equal(no.error.code, 'limit');
   assert.deepEqual([doc(q).nodes, doc(q).tokens], [before.nodes, before.tokens]);
@@ -194,4 +194,87 @@ test('splitting a document leaves every screen in exactly one project, looking t
   for (const e of w.disk.list()) for (const n of doc(w.use(e.id)).nodes) { assert.equal(where[n.id], undefined, n.id); where[n.id] = e.id; }
   assert.deepEqual(Object.keys(where).sort(), all.nodes.map(n => n.id).sort());
   for (const id in seen) assert.deepEqual(look(w.use(where[id]), [id]), seen[id]);
+});
+
+/** Screens s1 and s2 use the card, which lives in the page `lib`, and the tab, a group of variants. The card holds an instance of the chip. */
+function withParts(w) {
+  const p = project(w, 'Partes', [
+    token('ink', '#101010'), token('go', '#00aa55'),
+    create('lib', '', { x: 0, y: 0, w: 400, h: 300, layout: 'col', gap: 10 }),
+    create('chip', 'lib', { w: 60, h: 20, fill: '$go' }), create('chip-t', 'chip', { type: 'text', text: 'Nuevo', fill: '$ink' }), { op: 'component', id: 'chip' },
+    create('card', 'lib', { h: 90, sizeW: 'fill', layout: 'col', gap: 4, padX: 8, padY: 8, fill: '#eeeeee' }), create('card-t', 'card', { type: 'text', text: 'Título', fill: '$ink' }),
+    { op: 'instance', component: 'chip', id: 'card-chip', parent: 'card' }, { op: 'component', id: 'card' },
+    create('tab', '', { x: 0, y: 500, w: 80, h: 30, fill: '#cccccc' }), create('tab-t', 'tab', { type: 'text', text: 'Pestaña' }), { op: 'component', id: 'tab' },
+    { op: 'variants', ids: ['tab'], id: 'tabs', name: 'Tab', values: ['Estado=normal'] }, { op: 'variant_new', from: 'tab', id: 'tab-on', variant: 'Estado=activo' }, { op: 'update', id: 'tab-on', set: { fill: '$go' } },
+    ...['s1', 's2'].flatMap((s, i) => [create(s, '', { x: 600 + i * 500, w: 390, h: 600, fill: '#ffffff' }),
+      { op: 'instance', component: 'card', id: s + '-c', parent: s, x: 20, y: 20, overrides: { 'card-t': { text: 'Hola ' + s } } },
+      { op: 'instance', component: 'tabs', variant: 'Estado=activo', id: s + '-t', parent: s, x: 20, y: 200 }]),
+  ]);
+  return p;
+}
+const links = p => { const { nodes } = doc(p), by = new Map(nodes.map(n => [n.id, n])); return nodes.filter(n => n.source && !by.get(n.parent)?.source).map(n => [n.name, by.get(n.source)?.component]); };
+
+test('screens travel with the components that they use, and stay linked', t => {
+  const w = work(t), p = withParts(w), before = look(p, ['s1']), all = structuredClone(doc(p).nodes);
+  assert.deepEqual(componentsOf(doc(p), withInside(doc(p), ['s1'])).sort(), ['card', 'chip', 'tabs']);
+  assert.equal(new Set(screensOf(doc(p)).map(s => s.group)).size, 1, 'what shares a component belongs together');
+  const r = w.manage({ cmd: 'transfer', from: p.id, nodes: ['s1'], name: 'Nuevo', move: true });
+  assert.deepEqual([r.moved, r.components, r.kept, r.detached], [true, 3, 0, 0]);
+  const q = w.use(r.project.id);
+  assert.deepEqual(look(q, ['s1']), before);
+  assert.ok(links(q).length >= 3 && links(q).every(l => l[1] === 'main'), JSON.stringify(links(q)));
+  assert.equal(doc(q).nodes.find(n => n.component === 'set').name, 'Tab');
+  assert.ok(q.change({ cmd: 'apply', label: 'x', ops: [{ op: 'update', id: 'card', set: { fill: '#ff0000' } }, { op: 'update', id: 'card-t', set: { fontSize: 30 } }] }).ok);
+  const card = doc(q).nodes.find(n => n.id === 's1-c'), text = doc(q).nodes.find(n => n.parent === 's1-c' && n.type === 'text');
+  assert.deepEqual([card.fill, text.fontSize, text.text], ['#ff0000', 30, 'Hola s1'], 'the instance follows and keeps its text');
+  // nothing of the components overlaps
+  const tops = q.ask({ cmd: 'resolve' }).nodes.filter(n => !n.parent);
+  for (const a of tops) for (const b of tops) if (a !== b) assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, a.name + ' over ' + b.name);
+  // the origin keeps its components, and undo brings the screen back linked
+  assert.ok(doc(p).nodes.some(n => n.id === 'card' && n.component === 'main') && !doc(p).nodes.some(n => n.id === 's1'));
+  p.change({ cmd: 'undo' });
+  assert.deepEqual(doc(p).nodes, all);
+});
+
+test('a component that is already there is not brought twice', t => {
+  const w = work(t), p = withParts(w), q = project(w, 'Destino');
+  assert.equal(w.manage({ cmd: 'transfer', from: p.id, to: q.id, nodes: ['s1'] }).components, 3);
+  const was = look(p, ['s2']), r = w.manage({ cmd: 'transfer', from: p.id, to: q.id, nodes: ['s2'] });
+  assert.equal(r.components, 0);
+  assert.deepEqual(look(q, ['s2']), was);
+  assert.equal(doc(q).nodes.filter(n => n.component === 'main' && n.name === 'card').length, 1);
+  assert.ok(links(q).every(l => l[1] === 'main'));
+  assert.ok(q.change({ cmd: 'apply', label: 'x', ops: [{ op: 'update', id: 'card', set: { fill: '#123123' } }] }).ok);
+  assert.deepEqual(['s1-c', 's2-c'].map(id => doc(q).nodes.find(n => n.id === id).fill), ['#123123', '#123123']);
+  // now it is another one: it comes with another id and nothing changes for those that were there
+  const again = w.manage({ cmd: 'transfer', from: p.id, to: q.id, nodes: ['s2'] });
+  assert.ok(again.components >= 1);
+  assert.deepEqual(look(q, again.nodes), was);
+  assert.equal(doc(q).nodes.find(n => n.id === 's2-c').fill, '#123123');
+  q.change({ cmd: 'undo' });
+  assert.ok(!doc(q).nodes.some(n => n.id === again.nodes[0]), 'one undo takes it all back');
+});
+
+test('moving a component that other screens use breaks nothing', t => {
+  const w = work(t), p = withParts(w), before = [look(p, ['s1']), look(p, ['s2'])];
+  // the group is a screen by itself: it stays and a copy goes
+  const a = w.manage({ cmd: 'transfer', from: p.id, nodes: ['tabs'], name: 'Pestañas', move: true });
+  assert.deepEqual([a.moved, a.kept, a.detached], [false, 1, 0]); assert.ok(doc(p).nodes.some(n => n.id === 'tabs'));
+  // the card is inside a page that goes: the instances become ordinary layers
+  const b = w.manage({ cmd: 'transfer', from: p.id, nodes: ['lib'], name: 'Biblioteca', move: true });
+  assert.equal(b.moved, true); assert.ok(b.detached >= 2);
+  assert.ok(!doc(p).nodes.some(n => n.id === 'card'));
+  assert.deepEqual([look(p, ['s1']), look(p, ['s2'])], before);
+  p.change({ cmd: 'undo' });
+  assert.equal(doc(p).nodes.find(n => n.id === 's1-c').source, 'card', 'undo links them again');
+});
+
+test('large screens with instances arrive whole', t => {
+  const w = work(t), p = withParts(w), q = project(w, 'Destino');
+  assert.ok(p.change({ cmd: 'apply', label: 'x', ops: [create('big', '', { x: 3000, layout: 'col', sizeH: 'hug', w: 400 }), ...Array.from({ length: 300 }, (_, i) => ({ op: 'instance', component: 'card', id: 'k' + i, parent: 'big' }))] }).ok);
+  const was = look(p, ['big']), r = w.manage({ cmd: 'transfer', from: p.id, to: q.id, nodes: ['big'], move: true });
+  assert.ok(r.moved && r.layers > 1000);
+  assert.deepEqual(look(q, ['big']), was);
+  assert.equal(links(q).filter(l => l[1] === 'main').length, links(q).length);
+  assert.ok(doc(q).nodes.filter(n => n.parent === 'big').every(n => n.source === 'card'));
 });

@@ -41,6 +41,8 @@ export function inspect(raw, resolved, rootId = '') {
     if (n.sizeW !== 'fixed' || n.sizeH !== 'fixed') bits.push(`size=${n.sizeW}/${n.sizeH}`);
     if (n.type === 'frame' && n.layout !== 'none') bits.push(`${n.layout} gap=${n.gap} pad=${n.padX},${n.padY} align=${n.align} justify=${n.justify}`);
     if (n.fill) bits.push(`fill=${n.fill}`);
+    if (n.component) bits.push(n.component === 'set' ? 'variants' : `component${n.variant ? ` ${q(n.variant)}` : ''}`);
+    if (n.source && !byId.get(n.parent)?.source) bits.push(`instance of ${n.source}`);
     if (n.type === 'text') bits.push(`font=${n.fontSize}/${n.fontWeight} lines=${b.lines?.length ?? 0} text=${q(n.text)}`);
     lines.push(bits.join(' '));
 

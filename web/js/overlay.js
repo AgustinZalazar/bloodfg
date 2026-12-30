@@ -2,6 +2,7 @@
 // Every line has a white casing, so the two inks read over any design and in both themes.
 import { state, readOnly } from './store.js';
 import { Renderer, RULER } from './render.js';
+import { partLabel, drawParts } from './parts-canvas.js';
 import { rectToScreen, rulerStep, union, HANDLES } from './geometry.js';
 
 const CASING = 'rgba(255, 255, 255, .9)';
@@ -43,10 +44,10 @@ export class Overlay extends Renderer {
       if (n.parent || n.type !== 'frame') continue;
       const s = rectToScreen(state.viewport, this.rect(n));
       if (s.w < 24 || s.x > this.w || s.x + s.w < 0 || s.y < 0 || s.y - 16 > this.h) continue;
-      const text = fit(ctx, n.name, s.w);
       ctx.fillStyle = state.selection.has(n.id) ? this.c['hand-text'] : this.c['booth-ink'];
-      ctx.fillText(text, s.x, s.y - 11);
-      this.labels.push({ id: n.id, x: s.x, y: s.y - 21, w: ctx.measureText(text).width, h: 21 });
+      const mark = partLabel(ctx, d, n, s), text = fit(ctx, n.name, s.w - mark);
+      ctx.fillText(text, s.x + mark, s.y - 11);
+      this.labels.push({ id: n.id, x: s.x, y: s.y - 21, w: mark + ctx.measureText(text).width, h: 21 });
     }
   }
 
@@ -84,6 +85,7 @@ export class Overlay extends Renderer {
 
   selection(d) {
     const { ctx } = this, red = this.c.hand;
+    drawParts(this, d);
     const scope = d.resById.get(state.scope);
     if (scope) this.box(this.rect(scope), red, 1, [2, 4]);
     const hover = d.resById.get(this.overlay.hover);

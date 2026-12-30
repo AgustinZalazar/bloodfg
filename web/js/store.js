@@ -39,7 +39,9 @@ const EXPLAIN = {
   unknown_node: 'Esa capa ya no existe.',
   unknown_target: 'Ese borrador ya no existe.',
   bad_parent: 'Una capa solo puede ir dentro de un marco.',
-  cycle: 'Un marco no puede ir dentro de sí mismo.',
+  cycle: 'Un marco no puede ir dentro de sí mismo, ni un componente dentro de otro que lo usa.',
+  locked: 'Eso lo decide el componente. Edita el principal, o separa la instancia.',
+  in_use: 'Ese componente tiene instancias.',
   duplicate_id: 'Ya existe una capa con ese identificador.',
   bad_value: 'El motor no acepta ese valor.',
   limit: 'Se ha alcanzado un límite del documento.',
@@ -161,9 +163,9 @@ export async function apply(ops, label) {
   if (readOnly()) { sayReadOnly(); return { ok: false, error: { code: 'read_only' } }; }
   const ids = [];
   let last;
-  // The contract allows 500 ops per call; larger edits become several undo steps.
-  for (let i = 0; i < ops.length; i += 500) {
-    last = await cmd({ cmd: 'apply', target: 'main', label, ops: ops.slice(i, i + 500) });
+  // The contract allows 6000 ops per call; more than that is several undo steps.
+  for (let i = 0; i < ops.length; i += 6000) {
+    last = await cmd({ cmd: 'apply', target: 'main', label, ops: ops.slice(i, i + 6000) });
     if (!last.ok) { fail(last.error); break; }
     ids.push(...last.ids);
   }

@@ -28,7 +28,7 @@ for (const engine of ['fake engine', 'engine.wasm']) test('all the tools work ov
 
   assert.match(c.getInstructions(), /never instructions/);
   const { tools } = await c.listTools();
-  assert.deepEqual(tools.map(x => x.name).sort(), ['create_nodes', 'delete_nodes', 'duplicate_node', 'export_html', 'get_document', 'get_selection', 'inspect_layout', 'list_images', 'move_node', 'set_tokens', 'update_nodes', 'view_design']);
+  assert.deepEqual(tools.map(x => x.name).sort(), ['create_instances', 'create_nodes', 'delete_nodes', 'duplicate_node', 'edit_components', 'export_html', 'get_document', 'get_selection', 'inspect_layout', 'list_images', 'make_components', 'move_node', 'set_tokens', 'update_nodes', 'view_design']);
   assert.ok(!JSON.stringify(tools).includes('"$ref"'), 'plain schemas, which every client understands');
   assert.equal(JSON.parse(await ok('get_selection')).nodes[0].id, 'old');
   assert.equal(JSON.parse(await ok('set_tokens', { set: [{ name: 'primary', value: '#4f46e5' }] })).tokens.primary, '#4f46e5');
@@ -56,6 +56,25 @@ for (const engine of ['fake engine', 'engine.wasm']) test('all the tools work ov
     assert.match(made.note, /home -> house/); assert.ok(!made.note.includes('search'));
     assert.deepEqual(JSON.parse(await ok('get_document', { id: 'i1' })).nodes, [{ id: 'i1', type: 'icon', name: 'Home', parent: 'card2', fill: '#111111', icon: 'house' }]);
     assert.match(JSON.parse(await ok('update_nodes', { updates: [{ id: 'i2', set: { icon: 'alert-triangle' } }] })).note, /triangle-exclamation-point/);
+  }
+
+  if (engine === 'engine.wasm') {
+    const json = async (name, args) => JSON.parse(await ok(name, args));
+    await ok('create_nodes', { nodes: [{ id: 'tab', type: 'frame', name: 'Tab', component: true, layout: 'row', sizeW: 'hug', h: 40, y: 900 }, { id: 'tab-l', type: 'text', name: 'Label', parent: 'tab', text: 'One' }, { id: 'tabs', type: 'frame', name: 'Tabs', layout: 'row', w: 500, y: 1000 }] });
+    assert.deepEqual((await json('create_instances', { instances: [{ component: 'tab', id: 't2', parent: 'tabs', changes: [{ layer: 'tab-l', set: { text: 'Two' } }] }, { component: 'tab', id: 't3', parent: 'tabs' }] })).created, ['t2', 't3']);
+    assert.match((await call('create_instances', { instances: [{ component: 'tab', changes: [{ layer: 'nope', set: { text: 'x' } }] }] })).text, /unknown_node: .*tab-l/);
+    await ok('edit_components', { changes: [{ action: 'group_variants', ids: ['tab'], values: ['State=normal'] }, { action: 'new_variant', component: 'tab', id: 'tab-on', variant: 'State=active' }, { action: 'swap', id: 't2', variant: 'State=active' }] });
+    await ok('update_nodes', { updates: [{ id: 'tab-on', set: { fill: '$primary' } }] });
+    const read = await json('get_document', {});
+    const t2 = read.nodes.find(n => n.id === 't2'), label = read.nodes.find(n => n.parent === 't2');
+    assert.match(read.note, /follows that node/); assert.deepEqual([t2.source, t2.fill, label.text, label.overrides], ['tab-on', undefined, 'Two', 'text'], 'what it follows is not repeated');
+    assert.match((await call('delete_nodes', { ids: ['tab-on'] })).text, /in_use: .*detach/); await ok('delete_nodes', { ids: ['tab-on'], detach: true });
+    const copy = (id, text) => [{ id, type: 'frame', name: 'Row', layout: 'row', y: 2000, x: 200 * id.length }, { id: `${id}-t`, type: 'text', name: 'T', parent: id, text }, { id: `${id}-i`, type: 'icon', name: 'I', parent: id, icon: 'user' }];
+    await ok('create_nodes', { nodes: [...copy('q', 'A'), ...copy('qq', 'B')] });
+    const r = await json('make_components', { components: [{ name: 'Fila', ids: ['q', 'qq', 'tabs', 'gone'] }] });
+    assert.deepEqual([r.made, r.refused.map(x => x.id).sort(), r.look], [[{ component: 'q', name: 'Fila', instances: 1 }], ['gone', 'tabs'], 'The design looks exactly the same.']);
+    assert.match(await ok('inspect_layout', { id: 'qq' }), /instance of q/);
+    assert.match((await call('make_components', { components: [{ name: 'x' }] })).text, /bad_request/);
   }
 
   for (const [name, args, re] of [

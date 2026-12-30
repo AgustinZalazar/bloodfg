@@ -134,11 +134,18 @@ function warm() {
   send({ t: 'agent_warm', provider, ...(model && { model }), ...(draft && { draft }) });
 }
 
-async function submit(text = $.prompt.value.trim(), draft = state.view === 'main' ? null : state.view) {
+/** Lets the agent turn what is repeated in the selection, or in everything, into components. */
+export function askComponents() {
+  if (!chosen()?.installed) return notify('No hay ningún agente instalado para armar los componentes.', { bad: true });
+  const list = selected();
+  return submit(list.length ? `Armar componentes con lo que se repite en ${list.length === 1 ? `«${list[0].name}»` : 'la selección'}` : 'Armar componentes con lo que se repite en el documento', undefined, 'components');
+}
+
+async function submit(text = $.prompt.value.trim(), draft = state.view === 'main' ? null : state.view, task) {
   if (busy || !text || !chosen()?.installed || state.status !== 'online' || (draft && talk(draft).run)) return;
   busy = true; buttons();
-  const who = chosen(), selection = context ? selected().map(n => n.id) : [];
-  const r = await send({ t: 'agent_run', provider: who.id, ...(model && { model }), prompt: text, selection, ...(draft && { draft }) });
+  const who = chosen(), selection = context || task ? selected().map(n => n.id) : [];
+  const r = await send({ t: 'agent_run', provider: who.id, ...(model && { model }), prompt: text, selection, ...(task && { task }), ...(draft && { draft }) });
   busy = false; warmed = '';
   if (!r.ok) {
     // Here `conflict` means "already working on that draft", not a clash with main.
@@ -149,7 +156,7 @@ async function submit(text = $.prompt.value.trim(), draft = state.view === 'main
   }
   if ($.prompt.value.trim() === text) $.prompt.value = '';
   const t = talk(r.draft);
-  t.conflict = null; t.provider = who.name; t.last = text;
+  t.conflict = null; t.provider = who.name; t.last = text; t.task = task;
   // Events may have arrived before this answer: the request goes above them.
   t.items.splice(t.early ?? t.items.length, 0, { k: 'user', text });
   if (t.early !== undefined) shownTalk = null;
@@ -225,10 +232,10 @@ function thread() {
   if (follow) $.log.scrollTop = $.log.scrollHeight;
 }
 /** The server describes tool calls in English ("3 nodes: Card"); names stay as they are. */
-const spanish = (s = '') => s.replace(/^(\d+) nodes?(?=$|:)/, (_, n) => plural(+n, 'capa', 'capas')).replace(/^(\S+) into the page$/, '$1 a la página').replace(/^(\S+) into (\S+)$/, '$1 a $2');
+const spanish = (s = '') => s.replace(/^(\d+) nodes?(?=$|:)/, (_, n) => plural(+n, 'capa', 'capas')).replace(/^(\d+) instances?$/, (_, n) => plural(+n, 'instancia', 'instancias')).replace(/^(\d+) components?(?=$|:)/, (_, n) => plural(+n, 'componente', 'componentes')).replace(/^(\S+) into the page$/, '$1 a la página').replace(/^(\S+) into (\S+)$/, '$1 a $2');
 const VERB = {
   get_document: 'Lee el documento', get_selection: 'Lee la selección', create_nodes: 'Crea', update_nodes: 'Cambia', move_node: 'Mueve',
-  delete_nodes: 'Quita', duplicate_node: 'Duplica', set_tokens: 'Ajusta tokens', inspect_layout: 'Comprueba el resultado', view_design: 'Mira el diseño', list_images: 'Mira tus imágenes', export_html: 'Exporta',
+  create_instances: 'Pone', make_components: 'Arma componentes', edit_components: 'Edita componentes', delete_nodes: 'Quita', duplicate_node: 'Duplica', set_tokens: 'Ajusta tokens', inspect_layout: 'Comprueba el resultado', view_design: 'Mira el diseño', list_images: 'Mira tus imágenes', export_html: 'Exporta',
 };
 /** Agents answer with light markdown: bold and code are shown, anything else stays as text. */
 const rich = s => s.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).map(p => (/^\*\*[^*]+\*\*$/.test(p) ? el('strong', {}, p.slice(2, -2)) : /^`[^`]+`$/.test(p) ? el('code', {}, p.slice(1, -1)) : p));
@@ -250,7 +257,7 @@ function now() {
   const text = `${doing}${s > 2 ? ` · ${s} s` : ''}${all > s + 2 ? ` · ${all} s en total` : ''}`;
   if ($.now.textContent !== text) $.now.textContent = text;
 }
-const DOING = { set_tokens: 'Elige los colores', update_nodes: 'Prepara cambios', inspect_layout: 'Va a comprobar el resultado', view_design: 'Va a mirar el diseño' };
+const DOING = { set_tokens: 'Elige los colores', update_nodes: 'Prepara cambios', create_instances: 'Pone instancias', make_components: 'Arma los componentes', edit_components: 'Edita los componentes', inspect_layout: 'Va a comprobar el resultado', view_design: 'Va a mirar el diseño' };
 
 /** Keeps what the agent draws in view, until the person moves the canvas. */
 function keepInView() {
@@ -360,7 +367,7 @@ async function discard() {
 /** A conflicting draft keeps its old base, so the same request starts again from today's main. */
 async function redo(t) {
   await setView('main');
-  submit(t.last, null);
+  submit(t.last, null, t.task);
 }
 function forget() {
   if (state.status !== 'online') return;

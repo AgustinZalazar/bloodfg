@@ -1,5 +1,6 @@
 // Document tree and the ops that reorder it. Pure: no DOM, no network.
 import { round2 } from './geometry.js';
+import { pasteLinks } from './parts.js';
 
 /** `nodes` come parents first, siblings bottom to top. */
 export function buildTree(nodes) {
@@ -153,13 +154,16 @@ export function copyNodes(t, res, ids) {
 }
 
 /** Create ops for a payload (untrusted: it comes from the clipboard). Null if it is not ours. */
-export function pasteOps(data, parent, origin, auto, dx, dy, tokens = {}) {
+export function pasteOps(data, parent, origin, auto, dx, dy, tokens = {}, t = { byId: new Map() }) {
   if (!data || data.bloodfg !== 1 || !Array.isArray(data.nodes) || typeof data.at !== 'object' || !data.at) return null;
-  const ids = new Map(), ops = [], roots = [];
+  const ids = new Map(), ops = [], roots = [], copies = new Set();
   for (const src of data.nodes) {
     if (!src || typeof src !== 'object' || typeof src.id !== 'string') return null;
-    const node = { ...src, id: newId() };
-    ids.set(src.id, node.id);
+    ids.set(src.id, newId());
+  }
+  for (const src of data.nodes) {
+    const inCopy = copies.has(src.parent), node = pasteLinks({ ...src, id: ids.get(src.id) }, src, ids, t, inCopy);
+    if (inCopy || (src.component && node.source)) copies.add(src.id);
     if (ids.has(src.parent)) node.parent = ids.get(src.parent);
     else {
       const at = data.at[src.id];

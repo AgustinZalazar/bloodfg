@@ -79,7 +79,7 @@ export class AgentManager {
    * @param {() => string} o.draftId
    * @param {(id: string, label: string) => any} o.newDraft
    * @param {(run: string, draft: string, ev: any) => void} o.emit
-   * @param {(draft: string, selection: string[], prompt: string) => string} o.describe what a request should know of the document
+   * @param {(draft: string, selection: string[], prompt: string, task?: string) => string} o.describe what a request should know of the document
    * @param {number} [o.idleMs]
    * @param {() => number} [o.imageCount] pictures that the person added
    * @param {import('./live.mjs').LivePreview} o.live
@@ -170,7 +170,7 @@ export class AgentManager {
    */
   async run(m) {
     const bad = (/** @type {string} */ message, code = 'bad_request') => ({ res: fail(code, message) });
-    const { prompt, model = '', selection = [], provider } = m;
+    const { prompt, model = '', selection = [], provider, task } = m;
     let draft = m.draft;
     const a = this.o.pool.adapters.find(x => x.id === provider);
     if (!a) return bad(`Unknown provider. Use one of: ${this.o.pool.adapters.map(x => x.id).join(', ')}.`);
@@ -207,7 +207,7 @@ export class AgentManager {
       const begin = () => {
         this.o.emit(id, draft, { k: 'start', provider: a.id });
         if (stopped) { this.runs.delete(id); return this.o.emit(id, draft, { k: 'error', message: stopped }); }
-        this.launch(id, draft, a, cmd, { prompt, model, selection });
+        this.launch(id, draft, a, cmd, { prompt, model, selection, task });
       };
       return { res: { ok: true, run: id, draft }, begin };
     } finally {
@@ -263,9 +263,9 @@ export class AgentManager {
 
   /**
    * @param {string} id @param {string} draft @param {Adapter} a @param {{ file: string, args: string[] }} cmd
-   * @param {{ prompt: string, model: string, selection: string[] }} input
+   * @param {{ prompt: string, model: string, selection: string[], task?: string }} input
    */
-  launch(id, draft, a, cmd, { prompt, model, selection }) {
+  launch(id, draft, a, cmd, { prompt, model, selection, task }) {
     const conv = this.conversationOf(draft, a);
     conv.selection = selection.slice(0, 200);
     let ended = false;
@@ -320,7 +320,7 @@ export class AgentManager {
       };
       const count = this.o.imageCount?.() ?? 0;
       const images = count ? `\n\n[The person added ${count} image(s) that you can use: call list_images to see them if the design has a place for them.]` : '';
-      const about = this.o.describe(draft, selection, prompt);
+      const about = this.o.describe(draft, selection, prompt, task);
       const message = prompt + (about && `\n\n${about}`) + images;
       if (a.say) w.child.stdin?.write(`${a.say(message)}\n`); else w.child.stdin?.end(message);
     } catch (e) {

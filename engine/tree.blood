@@ -22,7 +22,11 @@ pub struct Tree {
     pub tokens: Vec<Token>
     /// Bytes of ids, names and texts: what the memory limit counts.
     pub bytes: u64
+    /// Nodes that are part of a component or an instance: with none, links.blood has nothing to do.
+    pub linked: u64
 }
+
+priv fn tied(n: Node) -> u64 { if n.part != Part.None || n.source != "" { 1 } else { 0 } }
 
 pub enum Prim {
     Insert { node: Node, parent: str, at: u64 }
@@ -35,7 +39,7 @@ pub enum Prim {
 }
 
 pub fn Tree.new() -> Tree {
-    Tree { slots: [], free: [], index: Map.new(), roots: [], tokens: [], bytes: 0 }
+    Tree { slots: [], free: [], index: Map.new(), roots: [], tokens: [], bytes: 0, linked: 0 }
 }
 
 pub fn Tree.find(t: Tree, id: str) -> Option<u32> { t.index.get_cloned_str(id) }
@@ -93,6 +97,7 @@ pub fn Tree.exec(mut t: Tree, move p: Prim) -> Prim {
             if t.find(node.id).is_some() { return .Nothing }
             let id = node.id.clone()
             t.bytes += node.bytes()
+            t.linked += tied(node)
             let slot = Slot { node: move node, parent: ps, kids: [] }
             let s: u32 = match t.free.try_pop() {
                 .Some(f) => {
@@ -117,13 +122,16 @@ pub fn Tree.exec(mut t: Tree, move p: Prim) -> Prim {
             t.free.push(s)
             let node = std.mem.replace(mut t.slots[s.to_u64()].node, Node { id: "", kind: .Rect, name: "" })
             t.bytes -= node.bytes()
+            t.linked -= tied(node)
             .Insert { node: move node, parent: parent, at: at }
         }
         .Change { node } => {
             let .Some(s) = t.find(node.id) else { return .Nothing }
             t.bytes += node.bytes()
+            t.linked += tied(node)
             let old = std.mem.replace(mut t.slots[s.to_u64()].node, move node)
             t.bytes -= old.bytes()
+            t.linked -= tied(old)
             .Change { node: move old }
         }
         .Move { id, parent, at } => {

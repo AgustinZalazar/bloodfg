@@ -1,0 +1,397 @@
+// Variants (contract section 2): main components side by side in a group, a frame of part `set`. Each
+// one has a different combination of values for the same properties, written "Size=big, State=on".
+// The properties and values of a component are those that its variants have.
+namespace bloodfg
+
+const MAX_PROPERTIES: u64 = 8
+
+pub struct Value { pub name: str, pub value: str }
+
+priv fn good_word(s: str) -> bool {
+    s != "" && s.len() <= 80 && !s.contains(",") && !s.contains("=") && !s.contains("\n")
+}
+
+pub fn read_variant(s: str) -> Vec<Value> fails { Fault } {
+    let out: Vec<Value> = []
+    for part in s.split(",") {
+        let p = part.split("=")
+        let name: str = p[0].trim()
+        let value: str = if p.len() == 2 { p[1].trim() } else { "" }
+        if !good_word(name) || !good_word(value) { fail fault("bad_value", "`variant` must look like \"Size=big, State=on\": names and values of 1 to 80 characters without , or =") }
+        for v in out { if v.name == name { fail fault("bad_value", "`variant` repeats the property \"$name\"") } }
+        out.push(Value { name: name, value: value })
+    }
+    if out.len() > MAX_PROPERTIES { fail fault("limit", "a component has at most $MAX_PROPERTIES properties") }
+    out
+}
+
+pub fn join_variant(list: Vec<Value>) -> str {
+    let out: str = ""
+    for v in list { out.push("${if out == "" { "" } else { ", " }}${v.name}=${v.value}") }
+    out
+}
+
+/// The combination of a variant, already known to be good.
+priv fn values_of(t: Tree, s: u32) -> Vec<Value> {
+    try { read_variant(t.slots[s.to_u64()].node.variant)? } catch { Fault { .. } => [] }
+}
+
+/// The group of a variant, or NONE.
+priv fn set_of(t: Tree, s: u32) -> u32 {
+    let up = t.slots[s.to_u64()].parent
+    if up != NONE && t.slots[up.to_u64()].node.part == Part.Set { up } else { NONE }
+}
+
+priv fn listed(t: Tree, set: u32) -> str {
+    let out: str = ""
+    for k in t.kids_of(set) {
+        if out.len() > 600 { return "$out..." }
+        out.push("${if out == "" { "" } else { " | " }}${t.slots[k.to_u64()].node.variant}")
+    }
+    out
+}
+
+/// `base` with the values of `change`, which may only name properties that are there.
+priv fn mixed(base: Vec<Value>, change: Vec<Value>) -> Vec<Value> fails { Fault } {
+    let out: Vec<Value> = []
+    let used: u64 = 0
+    for b in base {
+        let v = b.value.clone()
+        for c in change {
+            if c.name == b.name {
+                v = c.value.clone()
+                used += 1
+            }
+        }
+        out.push(Value { name: b.name.clone(), value: v })
+    }
+    if used < change.len() {
+        let names: str = ""
+        for b in base { names.push("${if names == "" { "" } else { ", " }}${b.name}") }
+        fail fault("bad_value", "`variant` names a property that the component lacks; it has: $names. Add one with {\"op\":\"property\",\"id\":\"<group>\",\"name\":\"...\",\"value\":\"...\"}")
+    }
+    out
+}
+
+/// The variant with a combination, or NONE.
+priv fn with_values(t: Tree, set: u32, want: str) -> u32 {
+    for k in t.kids_of(set) { if t.slots[k.to_u64()].node.variant == want { return k } }
+    NONE
+}
+
+/// The variant that an op asks for: `variant` changes only the properties that it names.
+pub fn choose_variant(t: Tree, main: u32, op: std.json.DocNode) -> u32 fails { Fault } {
+    if op.get("variant").is_none() { return main }
+    let set = set_of(t, main)
+    if set == NONE { fail fault("bad_value", "the component ${quoted(t, main)} has no variants") }
+    let want = join_variant(mixed(values_of(t, main), read_variant(need_str(op, "variant")?)?)?)
+    let k = with_values(t, set, want)
+    if k == NONE { fail fault("bad_value", "there is no variant \"$want\". The ones there are: ${listed(t, set)}. Create it with {\"op\":\"variant_new\",\"from\":\"${t.id_of(main)}\",\"variant\":\"$want\"}") }
+    k
+}
+
+priv fn taken(t: Tree, k: u32, want: str) -> Fault {
+    fault("bad_value", "the variant \"$want\" already exists: ${quoted(t, k)}. Each one needs a different combination")
+}
+
+/// The new combination of an existing variant, for `update`.
+pub fn new_combination(t: Tree, s: u32, text: str) -> str fails { Fault } {
+    let set = set_of(t, s)
+    if set == NONE { fail fault("bad_value", "\"${t.id_of(s)}\" is not a variant; group components with {\"op\":\"variants\",\"ids\":[...]}") }
+    let want = join_variant(mixed(values_of(t, s), read_variant(text)?)?)
+    let k = with_values(t, set, want)
+    if k != NONE && k != s { fail taken(t, k, want) }
+    want
+}
+
+/// A group and its variants are one component, with one name.
+pub fn name_group(mut t: Tree, mut job: Job, s: u32) {
+    let set = if t.slots[s.to_u64()].node.part == Part.Set { s } else { set_of(t, s) }
+    if set == NONE { return }
+    let name = t.slots[s.to_u64()].node.name.clone()
+    for w in t.walk(set) {
+        if w.depth > 1 { continue }
+        let n = t.slots[w.slot.to_u64()].node.clone()
+        n.name = name.clone()
+        put_node(mut t, mut job, move n)
+    }
+}
+
+/// `{"op":"variants","ids":[...],"id"?,"name"?,"values"?}`: main components become the variants of one,
+/// in a new group beside the page or in the group `id`. One that was inside a design leaves an
+/// instance in its place, so the design does not change.
+pub fn group_variants(mut t: Tree, mut job: Job, op: std.json.DocNode) -> str fails { Fault } {
+    let .Some(ids) = op.get("ids") else { fail fault("bad_request", "`ids` is missing: the main components to group") }
+    if !ids.is_array() || ids.len() == 0 { fail fault("bad_request", "`ids` must be a list of main components") }
+    let mains: Vec<u32> = []
+    let it = ids.elems()
+    while it.next(ids) is .Some(v) {
+        let id = v.as_str() ?? ""
+        let .Some(s) = t.find(id) else { fail fault("unknown_node", "there is no component \"${cut(id)}\"") }
+        let n: view Node = t.slots[s.to_u64()].node
+        if n.part != Part.Main { fail fault("bad_value", "\"${cut(id)}\" is not a main component") }
+        if n.variant != "" { fail fault("bad_value", "\"${cut(id)}\" is already a variant of another component") }
+        if mains.contains(s) { fail fault("bad_value", "`ids` repeats \"${cut(id)}\"") }
+        for m in mains { if t.inside(s, m) || t.inside(m, s) { fail fault("bad_value", "\"${cut(id)}\" and ${quoted(t, m)} are one inside the other") } }
+        mains.push(s)
+    }
+    let set = NONE
+    let name: str = ""
+    if op.get("name") is .Some(v) { name = get_text("name", v)? }
+    let id: str = ""
+    if op.get("id") is .Some(v) {
+        id = get_id("id", v)?
+        if t.find(id) is .Some(s) {
+            if t.slots[s.to_u64()].node.part != Part.Set { fail fault("duplicate_id", "the id \"$id\" already exists and is not a group of variants") }
+            set = s
+        }
+    }
+    // The combinations: given, or the name of each component.
+    let wants: Vec<str> = []
+    let base: Vec<Value> = if set == NONE { [] } else { values_of(t, t.kids_of(set)[0]) }
+    let given: Vec<str> = []
+    if op.get("values") is .Some(list) {
+        if !list.is_array() || list.len() != mains.len() { fail fault("bad_request", "`values` must have one combination per id, such as \"State=on\"") }
+        let each = list.elems()
+        while each.next(list) is .Some(v) { given.push(get_text("values", v)?) }
+    }
+    for i in 0..mains.len() {
+        let want: Vec<Value> = []
+        if given.len() > 0 { want = read_variant(given[i])? } else {
+            let word = t.slots[mains[i].to_u64()].node.name.replace(",", " ").replace("=", " ").trim()
+            if !good_word(word) { word = "$i" }
+            let first = if base.len() > 0 { base[0].name.clone() } else { "Variante" }
+            want.push(Value { name: first, value: word })
+        }
+        if base.len() == 0 { base = want.clone() }
+        if want.len() != base.len() && given.len() > 0 { fail fault("bad_value", "every variant needs a value for the same properties; \"${given[i]}\" does not match \"${join_variant(base)}\"") }
+        let text = join_variant(mixed(base, want)?)
+        if given.len() == 0 {
+            let n: u64 = 2
+            let plain = want[0].value.clone()
+            while wants.contains(text) || (set != NONE && with_values(t, set, text) != NONE) {
+                want[0].value = "$plain $n"
+                text = join_variant(mixed(base, want)?)
+                n += 1
+            }
+        }
+        if wants.contains(text) { fail fault("bad_value", "`values` repeats \"$text\"; each variant needs a different combination") }
+        if set != NONE {
+            let k = with_values(t, set, text)
+            if k != NONE { fail taken(t, k, text) }
+        }
+        wants.push(text)
+    }
+    let widest = 0.0
+    let right = -MAX_COORD
+    let top = MAX_COORD
+    for b in resolve(t, NONE) {
+        if mains.contains(b.slot) { widest = std.f64.max(widest, b.w) }
+        if b.parent == NONE {
+            right = std.f64.max(right, b.x + b.w)
+            top = std.f64.min(top, b.y)
+        }
+    }
+    if set == NONE {
+        if name == "" { name = t.slots[mains[0].to_u64()].node.name.clone() }
+        if id == "" { id = job.fresh(t, "") }
+        if t.find(id).is_some() { fail fault("duplicate_id", "the id \"$id\" already exists") }
+        let n = Node.new(id, .Frame)
+        n.part = .Set
+        n.name = name.clone()
+        n.x = std.f64.min(std.f64.round(right + 100.0), MAX_COORD)
+        n.y = std.f64.round(top)
+        n.w = 48.0
+        n.size_h = .Hug
+        n.layout = .Col
+        n.gap = 24.0
+        n.pad_x = 24.0
+        n.pad_y = 24.0
+        n.radius = 8.0
+        n.clip = false
+        // Over the color that the pieces were drawn on, so that light texts can still be read.
+        let at = t.slots[mains[0].to_u64()].parent
+        while at != NONE {
+            let f = t.slots[at.to_u64()].node.fill.clone()
+            if f != "" {
+                n.fill = f
+                break
+            }
+            at = t.slots[at.to_u64()].parent
+        }
+        room(t, 1, n.bytes())?
+        job.exec(mut t, .Insert { node: move n, parent: "", at: MAX_NODES })
+        set = t.find(id) ?? NONE
+    } else {
+        for m in mains { if t.inside(set, m) { fail fault("cycle", "the group is inside ${quoted(t, m)}") } }
+        name = t.slots[set.to_u64()].node.name.clone()
+    }
+    let frame = t.slots[set.to_u64()].node.clone()
+    if frame.size_w == Size.Fixed && frame.w < widest + 2.0 * frame.pad_x {
+        frame.w = std.f64.min(widest + 2.0 * frame.pad_x, MAX_COORD)
+        put_node(mut t, mut job, move frame)
+    }
+    for i in 0..mains.len() {
+        let m = mains[i]
+        if t.slots[m.to_u64()].parent != NONE { leave_instance(mut t, mut job, m)? }
+        job.exec(mut t, .Move { id: t.id_of(m), parent: id.clone(), at: MAX_NODES })
+        let n = t.slots[m.to_u64()].node.clone()
+        n.variant = wants[i].clone()
+        n.name = name.clone()
+        room(t, 0, n.bytes())?
+        put_node(mut t, mut job, move n)
+    }
+    id
+}
+
+/// Puts an instance of `m` where it is. The instances of what contains `m` follow that one from now on.
+priv fn leave_instance(mut t: Tree, mut job: Job, m: u32) fails { Fault } {
+    let main = t.slots[m.to_u64()].node.clone()
+    let id = job.fresh(t, "at/${main.id}")
+    if t.find(id).is_some() { fail fault("duplicate_id", "the id \"$id\" already exists") }
+    let r = place(mut t, mut job, m, id, t.slots[m.to_u64()].parent, t.place(m), main.x, main.y)?
+    let moved: Map<str, str> = Map.new()
+    for w in t.walk(r) {
+        let n: view Node = t.slots[w.slot.to_u64()].node
+        moved.insert(n.source.clone(), n.id.clone())
+    }
+    for i in 0..t.slots.len() {
+        let s = i.to_u32()
+        if t.slots[i].node.source == "" || !is_inner(t, s) || t.inside(s, r) { continue }
+        let .Some(to) = moved.get_cloned(t.slots[i].node.source) else { continue }
+        let at = s
+        while is_inner(t, at) { at = t.slots[at.to_u64()].parent }
+        // The instances of `m`, or of a component inside it, go on following it.
+        if t.find(t.slots[at.to_u64()].node.source) is .Some(top) { if t.inside(top, m) { continue } }
+        let n = t.slots[i].node.clone()
+        n.source = to
+        put_node(mut t, mut job, move n)
+    }
+}
+
+/// `{"op":"variant_new","from","id"?,"variant"}`: a copy of a variant with another combination.
+pub fn variant_new(mut t: Tree, mut job: Job, op: std.json.DocNode) -> str fails { Fault } {
+    let from = need_main(t, need_str(op, "from")?)?
+    let set = set_of(t, from)
+    if set == NONE { fail fault("bad_value", "the component ${quoted(t, from)} has no variants yet; group it first with {\"op\":\"variants\",\"ids\":[\"${t.id_of(from)}\"],\"values\":[\"State=normal\"]}") }
+    let want = join_variant(mixed(values_of(t, from), read_variant(need_str(op, "variant")?)?)?)
+    let k = with_values(t, set, want)
+    if k != NONE { fail taken(t, k, want) }
+    let top: str = ""
+    if op.get("id") is .Some(v) {
+        top = get_id("id", v)?
+        if t.find(top).is_some() { fail fault("duplicate_id", "the id \"$top\" already exists; choose another or leave `id` out") }
+    }
+    let id = copy_tree(mut t, mut job, from, top, 0.0, 0.0, true)?
+    let n = t.slots[(t.find(id) ?? from).to_u64()].node.clone()
+    n.variant = want
+    room(t, 0, n.bytes())?
+    put_node(mut t, mut job, move n)
+    id
+}
+
+/// `{"op":"property","id":<group>,"name","value"?,"to"?,"delete"?}`: adds a property (every variant gets
+/// the value), renames it or a value, or deletes it or a value with its variants.
+pub fn property(mut t: Tree, mut job: Job, op: std.json.DocNode) -> str fails { Fault } {
+    let given = need_node(t, op)?
+    let set = if t.slots[given.to_u64()].node.part == Part.Set { given } else { set_of(t, given) }
+    if set == NONE { fail fault("bad_value", "\"${t.id_of(given)}\" is not a group of variants") }
+    let id = t.id_of(set)
+    let name = need_str(op, "name")?.trim()
+    let value: str = if op.get("value").is_some() { need_str(op, "value")?.trim() } else { "" }
+    let to: str = if op.get("to").is_some() { need_str(op, "to")?.trim() } else { "" }
+    let gone = get_flag(op, "delete")?
+    for word in [name.clone(), value.clone(), to.clone()] { if word != "" && !good_word(word) { fail fault("bad_value", "names and values of properties have 1 to 80 characters, without , or =") } }
+    let kids: Vec<u32> = t.kids_of(set).to_owned()
+    let first = values_of(t, kids[0])
+    let there = first.any({ v => v.name == name })
+    if gone && value != "" {
+        let doomed: Vec<str> = []
+        for k in kids { if values_of(t, k).any({ v => v.name == name && v.value == value }) { doomed.push(t.id_of(k)) } }
+        if doomed.len() == 0 { fail fault("bad_value", "no variant has \"$name=$value\". The ones there are: ${listed(t, set)}") }
+        if doomed.len() == kids.len() { fail fault("bad_value", "every variant has \"$name=$value\"; delete the property or the whole component instead") }
+        for d in doomed { if t.find(d) is .Some(s) { remove(mut t, mut job, s, get_flag(op, "detach")?)? } }
+        return id
+    }
+    let next: Vec<str> = []
+    for k in kids {
+        let list: Vec<Value> = []
+        for v in values_of(t, k) {
+            if v.name != name {
+                list.push(Value { name: v.name.clone(), value: v.value.clone() })
+                continue
+            }
+            if gone { continue }
+            if to == "" { fail fault("bad_value", "the property \"$name\" already exists; rename it with `to`, delete it with \"delete\":true, or add a value by creating a variant that has it") }
+            if value == "" { list.push(Value { name: to.clone(), value: v.value.clone() }) } else {
+                list.push(Value { name: v.name.clone(), value: if v.value == value { to.clone() } else { v.value.clone() } })
+            }
+        }
+        if !there {
+            if gone || to != "" || value == "" { fail fault("bad_value", "there is no property \"$name\"; to add it give the `value` that the present variants get") }
+            list.push(Value { name: name.clone(), value: value.clone() })
+        }
+        if list.len() == 0 { fail fault("bad_value", "\"$name\" is the only property; to stop having variants detach the group") }
+        let text = join_variant(read_variant(join_variant(list))?)
+        if next.contains(text) { fail fault("bad_value", "two variants would both be \"$text\"; delete one of them or change its values first") }
+        next.push(text)
+    }
+    if there && value != "" && to != "" {
+        if !kids.any({ k => values_of(t, k).any({ v => v.name == name && v.value == value }) }) { fail fault("bad_value", "no variant has \"$name=$value\". The ones there are: ${listed(t, set)}") }
+    }
+    for i in 0..kids.len() {
+        let n = t.slots[kids[i].to_u64()].node.clone()
+        n.variant = next[i].clone()
+        room(t, 0, n.bytes())?
+        put_node(mut t, mut job, move n)
+    }
+    id
+}
+
+/// `detach` of a group: each variant becomes a component on its own, where it is, and keeps its instances.
+pub fn ungroup(mut t: Tree, mut job: Job, set: u32) -> str {
+    let id = t.id_of(set)
+    let home = t.id_of(t.slots[set.to_u64()].parent)
+    let at = t.place(set)
+    let frame = t.slots[set.to_u64()].node.clone()
+    let places: Vec<(u32, f64, f64)> = []
+    for b in resolve(t, set) { if b.parent == 0 { places.push((b.slot, b.x, b.y)) } }
+    let kids: Vec<u32> = t.kids_of(set).to_owned()
+    for k in kids {
+        let n = t.slots[k.to_u64()].node.clone()
+        for v in values_of(t, k) { n.name.push(" ${v.value}") }
+        n.variant = ""
+        for p in places {
+            if p.0 == k {
+                n.x = frame.x + p.1
+                n.y = frame.y + p.2
+            }
+        }
+        let kid = n.id.clone()
+        put_node(mut t, mut job, move n)
+        at += 1
+        job.exec(mut t, .Move { id: kid, parent: home.clone(), at: at })
+    }
+    job.exec(mut t, .Remove { id: id.clone() })
+    id
+}
+
+/// What is wrong with a group or a variant that came in a file, or "".
+pub fn wrong_variant(t: Tree, s: u32) -> str {
+    let n: view Node = t.slots[s.to_u64()].node
+    if n.part != Part.Set { return if n.part == Part.Main && set_of(t, s) != NONE { "" } else { "`variant` is only for a main component inside a group" } }
+    if n.source != "" { return "a group of variants cannot follow another node" }
+    let kids = t.kids_of(s)
+    if kids.len() == 0 { return "a group of variants cannot be empty" }
+    let seen: Vec<str> = []
+    let first = values_of(t, kids[0])
+    for k in kids {
+        let c: view Node = t.slots[k.to_u64()].node
+        let values = values_of(t, k)
+        if c.part != Part.Main || values.len() == 0 { return "a group of variants only holds main components with their `variant`" }
+        if values.len() != first.len() || seen.contains(c.variant) { return "the variants of a group need the same properties and different values" }
+        for i in 0..values.len() { if values[i].name != first[i].name { return "the variants of a group need the same properties in the same order" } }
+        seen.push(c.variant.clone())
+    }
+    ""
+}

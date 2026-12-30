@@ -22,7 +22,7 @@ Change this file only through the coordinator (the main agent).
 
 Every response is `{"ok":true, ...}` or `{"ok":false,"error":{"code":"...","message":"..."}}`.
 Bad input must never trap. Messages must tell an AI how to fix its call.
-Codes: `bad_json`, `bad_request`, `unknown_node`, `unknown_target`, `duplicate_id`, `bad_parent`, `cycle`, `bad_value`, `conflict`, `limit`.
+Codes: `bad_json`, `bad_request`, `unknown_node`, `unknown_target`, `duplicate_id`, `bad_parent`, `cycle`, `bad_value`, `conflict`, `limit`, `locked` (the inside of an instance), `in_use` (a component with instances).
 
 ## 2. Document
 
@@ -56,10 +56,27 @@ Node (every field is always present in output; all but `type` are optional on in
 | `font` | string | `""` = Arial. Only for texts, not inherited: `Inter`, `DM Sans`, `Space Grotesk`, `Bricolage Grotesque`, `Fraunces`, `Playfair Display`, `Lora` or `JetBrains Mono` (`web/fonts`, regular and bold) |
 | `image` | string | `""`. Only for frame, rect and ellipse: the id of a picture of the project (32 hex characters, see Images in section 4), painted over `fill` and under `gradient`. The engine does not check that it exists |
 | `fit` | `"cover" \| "contain"` | `cover`: how `image` fills the box, centered, as in CSS `background-size` |
+| `component` | `"" \| "main" \| "set"` | `""`. Only for frames. `main`: a component. `set`: the group that holds the variants of one, see Components |
+| `variant` | string | `""`. Only on a `main` inside a `set`: its combination, `"Estado=activo, Tamaño=grande"` |
+| `source` | string | `""`. In an instance: the id of the node of the component that this one follows |
+| `overrides` | string | `""`. In an instance: the names of the fields that it changed, separated by spaces |
 
 Tokens: map of name to color, for example `primary` -> `#4f46e5`; used as `"$primary"`. An unknown token is `bad_value`.
 Text is measured with Arial/Helvetica advance widths (bold table from weight 600), so the web must draw `Arial, Helvetica, sans-serif`. A bundled font is measured with its own widths and its own ascent and descent; characters it lacks are measured and drawn in Arial. Neither kerning nor ligatures are used.
-Limits: 5000 nodes, 64 levels, 500 ops per call, 10000 characters per text.
+Limits: 5000 nodes, 64 levels, 6000 ops per call, 10000 characters per text.
+
+### Components
+
+An instance is made of ordinary nodes with ids of their own, so layout, drawing, export, selection and every reading command need to know nothing about it. Each of its nodes has the `source` it follows; the outermost one follows the `main`. After every op the engine copies to the followers all the fields that are not in their `overrides`, and adds, moves or removes layers to match.
+
+- The outermost node never follows `x` and `y`. `w` with `sizeW`, and `h` with `sizeH`, are overridden together. Setting a field to the value of the component makes it follow again.
+- What an instance is made of is decided by its component: creating, moving, deleting or duplicating its inner layers is `locked`. A layer is hidden with `visible: false`.
+- Components may hold instances of others, never of themselves (`cycle`). A copy of a component, or of a frame that holds it, is an instance of it.
+- Deleting a component with instances outside of what is deleted is `in_use`; `"detach": true` turns them into ordinary nodes first, which look the same.
+- Variants are mains side by side in a `set`, all with the same property names and each with a different combination. Properties and values are those that the variants have. The set and its variants share one name. A set holds nothing else, and its last variant takes it away.
+- Choosing another variant or component keeps the ids and the changed content (`fill`, `visible`, `text`, `icon`, `image`, `fit`) of each layer that has a counterpart: **same type and same name** in both components; repeated names are paired in drawing order. The rest of the changes are dropped. The outermost node keeps its name, visibility and changed size.
+- `create` accepts the four fields, so that the nodes of `doc` can be created again elsewhere. Links that do not hold there (the component is missing, layers are missing) are left out and the nodes are ordinary; in `load` they are an error. What the node looks like always wins: a difference with the source becomes an override.
+- Documents saved before components existed open unchanged.
 
 ## 3. Engine commands
 
@@ -73,7 +90,7 @@ Limits: 5000 nodes, 64 levels, 500 ops per call, 10000 characters per text.
 | `{"cmd":"undo"}` / `{"cmd":"redo"}` | `rev`, `done` (bool), `label`. Main only |
 | `{"cmd":"draft_new","id","label"}` | `id`. Copy of main |
 | `{"cmd":"draft_list"}` | `drafts: [{id,label,baseRev,ops}]` (`ops` = count) |
-| `{"cmd":"draft_diff","id"}` | `added`, `removed`, `changed` (arrays of node ids, against current main) |
+| `{"cmd":"draft_diff","id"}` | `added`, `removed`, `changed` (arrays of node ids, against current main). Inner layers of an instance whose only change is the link are left out |
 | `{"cmd":"draft_accept","id"}` | `rev`. Replays the draft's ops on main as one undo step; `conflict` changes nothing and keeps the draft |
 | `{"cmd":"draft_discard","id"}` | nothing more |
 | `{"cmd":"save"}` | `file`: `{"version":1,"nodes":[...],"tokens":{...}}` (main only) |
@@ -84,11 +101,21 @@ Ops:
 - `{"op":"create","node":{...},"index":n?}`. `index` is the position among siblings, default on top. A later op in the same call may use this node's `id`
 - `{"op":"update","id","set":{...}}`: any fields except `id`, `type`, `parent`
 - `{"op":"move","id","parent","index"?}`
-- `{"op":"delete","id"}`: includes descendants
+- `{"op":"delete","id","detach"?}`: includes descendants
 - `{"op":"duplicate","id","newId"?,"dx"?,"dy"?}`: deep; descendants get generated ids
 - `{"op":"token_set","name","value"}`, `{"op":"token_delete","name"}` (`bad_value` if in use)
+- `{"op":"component","id","name"?}`: a frame becomes a component
+- `{"op":"instance","component","variant"?,"id"?,"parent"?,"index"?,"x"?,"y"?,"set"?,"overrides"?}`: `component` is a main, a set (its first variant) or an instance (its component). `set` changes the instance itself; `overrides` is `{"<id of a node of the component>":{fields}}`
+- `{"op":"swap","id","component"?,"variant"?}`: another component, another variant (`variant` names only the properties that change) or both
+- `{"op":"reset","id"}`: forgets the changes of an instance, or of one of its layers and what is inside
+- `{"op":"detach","id"}`: an instance, or a component without instances, becomes ordinary nodes; the variants of a set become separate components
+- `{"op":"convert","id","component"}`: existing nodes become an instance, with their differences as overrides. Layers that only the component has are added hidden; one that only the piece has, or a result that would not look exactly the same (the resolved trees are compared), is `bad_value`
+- `{"op":"variants","ids":[...],"id"?,"name"?,"values"?:["Estado=normal",...]}`: mains become variants in a new set at the right of the page, or in the existing set `id`. One that was inside a design leaves an instance in its place. Without `values`: property `Variante`, valued with their names
+- `{"op":"variant_new","from","id"?,"variant"}`: a copy of a variant with another combination
+- `{"op":"property","id":set,"name","value"?,"to"?,"delete"?,"detach"?}`: `name`+`value` adds a property; `name`+`to` renames it; `name`+`value`+`to` renames a value; `name`+`delete` removes the property; `name`+`value`+`delete` removes the variants with that value
 
 Generated ids: `n1`, `n2`... on main; `<draftId>_1`, `<draftId>_2`... in a draft. They never repeat an existing id, and replaying a draft yields the same ids.
+The new layers of an instance get theirs from the instance and the layer they follow, in the same way.
 `rev` rises on every change to that target.
 
 Resolved node: `id`, `parent`, `type`, `name`, absolute `x`,`y`,`w`,`h`, `fill` and `stroke` with tokens replaced, `strokeW`, `radius`, `opacity` (multiplied by its ancestors), `clips` (list of `[x,y,w,h,radius]`, outermost first: the boxes of its clipping ancestors, with the radius they are drawn with; the node only shows inside all of them, and those that cannot cut anything are left out), `clipRect` (`null` or `[x,y,w,h]`, the intersection of those boxes without the round corners), and for text `lines: [{"text","x","y"}]` (absolute; `x` = left edge of the line, `y` = baseline), `fontSize`, `fontWeight`, and `font` when it is not Arial; for icons `icon`. When set, `gradient` is `{"angle","stops":[["#rrggbb",0..1],...]}` and `shadow` is `[[x,y,blur,spread,"#rrggbbaa"],...]`, with tokens replaced. `image` comes with `fit`, also only when set.
@@ -117,7 +144,7 @@ A project has its own document, tokens, images, undo history, drafts and AI conv
 - `server/src/workspace.mjs` opens a project when it is needed and closes it after 30 minutes without pages, runs, unsaved changes or drafts. Undo history, drafts and conversations live in memory and end then, or when the server stops.
 - First start with data of the version without projects (`server/src/migrate.mjs`): `data/document.json` and `data/assets` are copied to a project, and then renamed to `document.backup.json` and `assets.backup`. While `document.json` is there, the work is not finished and the next start goes on.
 
-Sending screens (top-level nodes) to another project is in one file, `server/src/transfer.mjs`. It copies every field without knowing them: `$token` and image ids are recognized in any string at any depth, except in the fields that hold free text or names (`FREE`), and `REFS` lists the fields with the id of another node. A field that points to a node outside its screen has to be added in `withInside`. A token whose name is taken by another color is renamed (`primary-2`), and so is a node id. The destination is saved to disk before anything leaves the origin; leaving is one undo step.
+Sending screens (top-level nodes) to another project is in one file, `server/src/transfer.mjs`. It copies every field without knowing them: `$token` and image ids are recognized in any string at any depth, except in the fields that hold free text or names (`FREE`), and `REFS` lists the fields with the id of another node. The components that the screens use and that stay outside are copied beside them, a variant with its whole set; the same component already there (same ids and content) is used instead. When moving, a component that other screens use stays if it is a screen by itself; if it is inside a screen that leaves, its instances in the origin are detached. A token whose name is taken by another color is renamed (`primary-2`), and so is a node id. The destination is saved to disk before anything leaves the origin; leaving is one undo step.
 
 ### Access
 
@@ -142,7 +169,7 @@ Web to server:
 - `{"t":"projects","rid":n,"req":{request about projects}}`
 - `{"t":"agents","rid":n}`
 - `{"t":"talks","rid":n}`: what was said in the drafts of the project, for an editor that comes back: `{"ok":true,"talks":[{"draft","items":[{"run","at","prompt"}|{"run","at","ev"}]}]}`, without the `progress` events
-- `{"t":"agent_run","rid":n,"provider":"claude","model":""?,"prompt":"...","selection":["id"],"draft":"id"?}` (`draft` continues that draft and conversation)
+- `{"t":"agent_run","rid":n,"provider":"claude","model":""?,"prompt":"...","selection":["id"],"draft":"id"?,"task":"components"?}` (`draft` continues that draft and conversation; with `task` the request carries the repeated pieces of the selection, or of the whole document, instead of its nodes)
 - `{"t":"agent_warm","rid":n,"provider","model"?,"draft"?}`: the person is about to ask. Starts the CLI if it can stay open; sends nothing to the model, answers `{"ok":true}` at once and never fails
 - `{"t":"agent_stop","rid":n,"run":"id"}`
 
@@ -153,7 +180,7 @@ Server to web. All but `project` go only to the editors of that project:
 - `{"t":"drafts","drafts":[...]}` when the list changes
 - `{"t":"agent","run":"id","draft":"id","ev":{...}}` with `ev` one of `{"k":"start","provider"}`, `{"k":"text","text"}`, `{"k":"tool","name","summary"}`, `{"k":"done"}`, `{"k":"error","message"}`, or `{"k":"progress","phase"}` while the model works: `phase` is `"thinking"`, `"writing"` (a text) or `"tool"`, which adds `name` (the tool whose call is being written), `count` (nodes or tokens written so far) and `last` (name of the last one). A CLI that does not stream sends no progress
 
-While a `create_nodes` or `set_tokens` call is being written, `doc`, `resolve` and `draft_diff` of that draft over the WebSocket already include its finished nodes, and `changed` is sent as they grow, with a fractional `rev` between the draft's own ones. The draft itself, and what the AI reads, change only when the call arrives; what never arrives disappears. Nodes without an `id` are called `live_*` until then.
+While a `create_nodes`, `create_instances` or `set_tokens` call is being written, `doc`, `resolve` and `draft_diff` of that draft over the WebSocket already include its finished nodes, and `changed` is sent as they grow, with a fractional `rev` between the draft's own ones. The draft itself, and what the AI reads, change only when the call arrives; what never arrives disappears. Nodes without an `id` are called `live_*` until then.
 
 Response to `agents`: `{"ok":true,"providers":[{"id","name","installed","version","loginHint","models":[...]}]}`.
 Response to `agent_run`: `{"ok":true,"run","draft"}`.
@@ -168,7 +195,7 @@ Requests about projects. The ones that return a project return `{"ok":true,"proj
 | `{"cmd":"restore","id"}` | `project` |
 | `{"cmd":"erase","id"}` | nothing more. Only from the trash; deletes the files |
 | `{"cmd":"look","id"}` | `nodes`, `tokens`, `res` (resolved), `key`, `screens: [{"id","name","type","group"}]`; screens that share tokens or images have the same `group`. Does not open the project |
-| `{"cmd":"transfer","from","nodes":[ids],"to"?,"name"?,"move"?}` | `project` (the destination: `to`, or a new one called `name`), `nodes` (ids there), `renamed` (tokens), `layers`, `moved` (false if they stayed in the origin) |
+| `{"cmd":"transfer","from","nodes":[ids],"to"?,"name"?,"move"?}` | `project` (the destination: `to`, or a new one called `name`), `nodes` (ids there), `renamed` (tokens), `layers`, `components` (that came along), `kept` (screens that stayed because they are components in use), `detached` (instances of the origin), `moved` (false if they stayed in the origin) |
 
 Codes of the server: `unknown_project`, `project_trashed`, `project_damaged`, `drafts_open`, `not_saved` (the destination could not be written; nothing was moved), `forbidden`, `unauthorized`, `not_found`, `internal`, `engine_crash`, and the ones of the engine.
 
@@ -183,4 +210,5 @@ A CLI whose adapter has `say` stays open between the requests of a draft (5 minu
 The request carries the selected nodes, or the ones it names, plus the top-level frames and the tokens (`server/src/context.mjs`). `get_document` without `id` returns an outline above 150 nodes.
 Any other MCP client can connect too: `npm run mcp-config -- "<project name or id>"` prints the configuration and creates a draft for it.
 
-MCP tools: `get_document`, `get_selection`, `create_nodes`, `update_nodes`, `move_node`, `delete_nodes`, `duplicate_node`, `set_tokens`, `inspect_layout` (compact resolved tree plus warnings: overflow, overlaps, empty or cut text, text at an edge, padding eaten, low contrast), `export_html`, `view_design` (PNG of a frame or the page), `list_images` (the person's images, with thumbnails).
+MCP tools: `get_document`, `get_selection`, `create_nodes`, `update_nodes`, `move_node`, `delete_nodes`, `duplicate_node`, `set_tokens`, `inspect_layout` (compact resolved tree plus warnings: overflow, overlaps, empty or cut text, text at an edge, padding eaten, low contrast), `export_html`, `view_design` (PNG of a frame or the page), `list_images` (the person's images, with thumbnails), `create_instances`, `make_components` (existing pieces become components and instances, through `convert`; compares the resolved layout before and after and reports what was refused), `edit_components` (swap, reset, detach, variants, properties).
+In what the AI reads, a layer of an instance whose source is in the same list only shows its overrides.
