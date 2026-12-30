@@ -249,6 +249,13 @@ const groups = {
   async states() {
     const server = await testServer({ empty: true }), p = await openPage(server.url, 'states');
     await p.shot('empty'); await p.press('#help'); await p.until("document.querySelector('dialog.help')"); await p.shot('help'); assert.ok(!(await p.js('return document.body.textContent')).includes('[object')); await p.key('Escape');
+    // menus, theme (remembered) and panels
+    await p.press('#zoom'); await p.button('200 %', '.menu'); await p.until('state.viewport.z === 2', 'zoom from its menu');
+    await p.press('#theme'); await p.button('Oscuro', '.menu'); await p.until("document.documentElement.dataset.theme === 'dark'"); assert.equal(await p.js("return localStorage.getItem('bloodfg.theme')"), 'dark');
+    await p.press('#theme'); await p.button('Claro', '.menu'); await p.until("document.documentElement.dataset.theme === 'light'"); await p.shot('light');
+    const width = () => p.js("return document.querySelector('#stage').clientWidth"), narrow = await width();
+    await p.press('#panels'); assert.ok(await width() > narrow + 400, 'the canvas takes the room of the panels');
+    await p.js("document.querySelector('#canvas').focus()"); await p.key('a'); assert.ok(await p.js("return document.activeElement.matches('#agent textarea')"), 'A opens the agent'); await p.press('#right'); assert.equal(await width(), narrow);
     await p.js("state.providers = state.providers.map(x => ({ ...x, installed: false })); S.emit('providers')"); await p.shot('no-agents');
     assert.match(await p.js("return document.querySelector('.setup').textContent"), /fake login.*otro login/); assert.ok(await p.js("return document.querySelector('.go').disabled"));
     await server.close(); await p.until("state.status === 'offline'"); await sleep(100); await p.shot('offline');
