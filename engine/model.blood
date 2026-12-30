@@ -13,7 +13,7 @@ pub struct Fault { pub code: str, pub msg: str }
 pub fn fault(code: str, msg: str) -> Fault { Fault { code: code.clone(), msg: msg.clone() } }
 
 @derive(Copy, Eq)
-pub enum Kind { Frame, Rect, Ellipse, Text }
+pub enum Kind { Frame, Rect, Ellipse, Text, Icon }
 
 @derive(Copy, Eq)
 pub enum Size { Fixed, Hug, Fill }
@@ -54,10 +54,12 @@ pub struct Node {
     pub font_weight: f64 = 400.0
     pub line_height: f64 = 1.4
     pub text_align: Align = .Start
+    /// Only for icons: a name of the set in icons.blood.
+    pub icon: str = ""
 }
 
 pub fn Kind.text(k: Kind) -> str {
-    match k { .Frame => "frame", .Rect => "rect", .Ellipse => "ellipse", .Text => "text" }
+    match k { .Frame => "frame", .Rect => "rect", .Ellipse => "ellipse", .Text => "text", .Icon => "icon" }
 }
 
 pub fn Size.text(s: Size) -> str {
@@ -90,10 +92,16 @@ pub fn Node.new(id: str, kind: Kind) -> Node {
         n.size_w = .Hug
         n.size_h = .Hug
     }
+    if kind == Kind.Icon {
+        n.fill = "#111111"
+        n.w = 24.0
+        n.h = 24.0
+        n.stroke_w = 2.0
+    }
     n
 }
 
-pub fn Node.bytes(n: Node) -> u64 { n.id.len() + n.name.len() + n.text.len() }
+pub fn Node.bytes(n: Node) -> u64 { n.id.len() + n.name.len() + n.text.len() + n.icon.len() }
 
 pub fn valid_name(s: str, max: u64) -> bool {
     let b: [u8] = s
@@ -226,12 +234,18 @@ pub fn Node.set_field(mut n: Node, key: str, v: std.json.DocNode) -> bool fails 
                 _ => fail one_of(key, "left, center, right")
             }
         }
+        "icon" => {
+            n.icon = get_text(key, v)?
+            if n.icon != "" && icon_path(n.icon) == "" {
+                fail fault("bad_value", "`icon`: there is no icon \"${cut(n.icon)}\" in the set; use a name like search, house, user, heart, calendar")
+            }
+        }
         _ => { return false }
     }
     true
 }
 
-pub const FIELDS: str = "name, x, y, w, h, sizeW, sizeH, fill, stroke, strokeW, radius, opacity, visible, clip, layout, gap, padX, padY, align, justify, text, fontSize, fontWeight, lineHeight, textAlign"
+pub const FIELDS: str = "name, x, y, w, h, sizeW, sizeH, fill, stroke, strokeW, radius, opacity, visible, clip, layout, gap, padX, padY, align, justify, text, fontSize, fontWeight, lineHeight, textAlign, icon"
 
 /// A number as JSON: integers without a fraction, everything else shortest round-trip.
 pub fn put_num(mut o: std.bytes.Bytes, x: f64) {
@@ -312,5 +326,6 @@ pub fn Node.put(n: Node, parent: str, mut o: std.bytes.Bytes) {
     put_f64(mut o, "fontWeight", n.font_weight)
     put_f64(mut o, "lineHeight", n.line_height)
     put_str(mut o, "textAlign", text_align_name(n.text_align))
+    put_str(mut o, "icon", n.icon)
     o.push_byte('}')
 }

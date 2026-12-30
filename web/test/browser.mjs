@@ -185,6 +185,10 @@ const groups = {
     await field('fontSize', '32'); await has('title', 'fontSize', 32);
     await p.press('[data-k=fontWeight]'); await p.button('Normal', '.menu'); await has('title', 'fontWeight', 400);
     await p.press('[data-k=textAlign-center]'); await has('title', 'textAlign', 'center');
+    // icons
+    await p.js("await S.apply([{ op: 'create', node: { id: 'ic', type: 'icon', icon: 'house', x: 420, y: 20 } }], 'x')"); await p.js("S.select(['ic'])");
+    await p.press('#props [data-k=icon]'); await p.type('cart'); await p.until("document.querySelectorAll('.picker [role=option]').length < 5"); await p.shot('icon'); await p.key('Enter'); await has('ic', 'icon', 'shopping-cart');
+    await field('strokeW', '1,5'); await has('ic', 'strokeW', 1.5); await p.key('z', 'ctrl'); await p.press('#layer-title'); await p.until("state.selection.has('title')");
     // several at once: mixed values and one change for all
     await p.click(...await p.on('#layer-box'), 'ctrl'); await p.until('state.selection.size === 2');
     assert.equal(await p.js('return document.querySelector("#props [data-k=x]").placeholder'), 'Varios');

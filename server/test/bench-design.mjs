@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { startServer } from '../src/server.mjs';
 import { inspect } from '../src/inspect.mjs';
 import { DesignRenderer } from '../src/render.mjs';
+import { ICON_PATHS } from '../../web/js/icons.js';
 import { client, tmp } from './helpers.mjs';
 
 const CASES = {
@@ -27,6 +28,7 @@ function svg(nodes) {
     if (n.clipRect) defs += `<clipPath id="c${i}"><rect x="${n.clipRect[0]}" y="${n.clipRect[1]}" width="${n.clipRect[2]}" height="${n.clipRect[3]}"/></clipPath>`;
     const a = `opacity="${n.opacity}"${n.clipRect ? ` clip-path="url(#c${i})"` : ''}`;
     if (n.type === 'text') body += n.lines.map(l => `<text ${a} x="${l.x}" y="${l.y}" fill="${n.fill || 'none'}" font-size="${n.fontSize}" font-weight="${n.fontWeight}" xml:space="preserve">${esc(l.text)}</text>`).join('');
+    else if (n.type === 'icon') body += `<g ${a}><svg x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" viewBox="0 0 24 24" fill="none" stroke="${n.fill || 'none'}" stroke-width="${n.strokeW}" stroke-linecap="round" stroke-linejoin="round"><path d="${ICON_PATHS[n.icon]}"/></svg></g>`;
     else {
       const paint = `${a} fill="${n.fill || 'none'}" stroke="${n.stroke || 'none'}" stroke-width="${n.strokeW}"`;
       body += n.type === 'ellipse' ? `<ellipse cx="${n.x + n.w / 2}" cy="${n.y + n.h / 2}" rx="${n.w / 2}" ry="${n.h / 2}" ${paint}/>`

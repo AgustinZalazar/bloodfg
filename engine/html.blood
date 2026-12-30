@@ -24,6 +24,10 @@ pub fn export_html(t: Tree, start: u32) -> str {
         if tag == "h1" { seen_h1 = true }
         if tag == "button" { button = all[i].end }
         put_rule(t, all, i, mut css)
+        if n.kind == Kind.Icon {
+            body.push_str("<svg class=\"n$i\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"${icon_path(n.icon)}\"/></svg>\n")
+            continue
+        }
         body.push_str(if tag == "button" { "<button type=\"button\" class=\"n$i\">" } else { "<$tag class=\"n$i\">" })
         if n.kind == Kind.Text {
             escape(mut body, n.text)
@@ -148,12 +152,14 @@ priv fn put_rule(t: Tree, all: Vec<Box>, i: u64, mut css: std.bytes.Bytes) {
         css.push_str("font-weight:${num(n.font_weight)};line-height:${num(n.line_height)};")
         if n.text_align != Align.Start { css.push_str("text-align:${text_align_name(n.text_align)};") }
         css.push_str(if b.size_w == Size.Hug { "white-space:pre;" } else { "white-space:pre-wrap;overflow-wrap:anywhere;" })
+    } else if n.kind == Kind.Icon {
+        css.push_str("color:${if paint == "" { "transparent" } else { paint }};stroke-width:${num(n.stroke_w)};")
     } else if paint != "" {
         css.push_str("background:$paint;")
     } else {
         css.push_str("background:none;")
     }
-    if n.stroke != "" && n.stroke_w > 0.0 && n.kind != Kind.Text {
+    if n.stroke != "" && n.stroke_w > 0.0 && n.kind != Kind.Text && n.kind != Kind.Icon {
         css.push_str("box-shadow:inset 0 0 0 ${num(n.stroke_w)}px ${color(n.stroke)};")
     }
     if n.kind == Kind.Ellipse { css.push_str("border-radius:50%;") } else if n.radius > 0.0 { px(mut css, "border-radius", n.radius) }

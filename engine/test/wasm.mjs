@@ -1,7 +1,10 @@
 // Tests the real engine.wasm through its ABI. Usage: node engine/test/wasm.mjs [file.wasm]
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
+import { spawn } from 'node:child_process';
 import { load } from './abi.mjs';
+import { ICON_PATHS } from '../../web/js/icons.js';
 
 const file = process.argv[2] ?? fileURLToPath(new URL('../dist/engine.wasm', import.meta.url));
 const { imports, engine, x } = await load(file);
@@ -28,9 +31,37 @@ test('defaults of each type', () => {
   assert.deepEqual(frame, {
     id: 'n1', type: 'frame', name: 'frame', parent: '', x: 0, y: 0, w: 100, h: 100, sizeW: 'fixed', sizeH: 'fixed',
     fill: '#ffffff', stroke: '', strokeW: 1, radius: 0, opacity: 1, visible: true, clip: true, layout: 'none', gap: 0,
-    padX: 0, padY: 0, align: 'start', justify: 'start', text: '', fontSize: 16, fontWeight: 400, lineHeight: 1.4, textAlign: 'left',
+    padX: 0, padY: 0, align: 'start', justify: 'start', text: '', fontSize: 16, fontWeight: 400, lineHeight: 1.4, textAlign: 'left', icon: '',
   });
   assert.deepEqual([shape.fill, shape.clip, text.fill, text.w, text.h, text.sizeW, text.sizeH], ['#d9d9d9', false, '#111111', 0, 0, 'hug', 'hug']);
+});
+
+test('icons', () => {
+  const e = engine();
+  ok(apply(e, [create({ type: 'frame', id: 'f', name: 'Button', layout: 'row', w: 200, h: 80, align: 'center' }), create({ type: 'icon', id: 'i', icon: 'search', parent: 'f' }), create({ type: 'icon', id: 'j', icon: 'house', w: 40, h: 20, fill: '#ff0000', strokeW: 1.5, parent: 'f' })]));
+  const n = doc(e).nodes[1];
+  assert.deepEqual([n.icon, n.w, n.h, n.strokeW, n.fill, n.sizeW], ['search', 24, 24, 2, '#111111', 'fixed']);
+  assert.deepEqual([boxes(e).i.icon, ...rect(boxes(e).i)], ['search', 0, 28, 24, 24]); assert.equal('icon' in boxes(e).f, false);
+  for (const [name, d] of Object.entries(ICON_PATHS)) assert.match(d, /^M[\w .,-]+$/, name);
+  const { html } = ok(e.call({ cmd: 'export_html', id: 'f' }));
+  assert.ok(html.includes(`<path d="${ICON_PATHS.search}"/></svg>`) && html.includes(`<path d="${ICON_PATHS.house}"/>`));
+  assert.match(html, /color:#ff0000;stroke-width:1.5;/);
+  for (const icon of ['nope', 'sear', 'search ', 'a\nb', '"><script>', 'M21']) bad(apply(e, [create({ type: 'icon', icon })]), 'bad_value');
+  bad(apply(e, [create({ type: 'icon' })]), 'bad_value'); bad(apply(e, [create({ type: 'rect', icon: 'search' })]), 'bad_value');
+  bad(apply(e, [create({ type: 'icon', icon: 'search', layout: 'row' })]), 'bad_value'); bad(apply(e, [create({ type: 'icon', icon: 'search', sizeW: 'hug' })]), 'bad_value');
+  bad(apply(e, [{ op: 'update', id: 'i', set: { icon: '' } }]), 'bad_value'); bad(apply(e, [create({ type: 'rect', parent: 'i' })]), 'bad_parent');
+  ok(apply(e, Object.keys(ICON_PATHS).map((icon) => create({ type: 'icon', icon }))));
+  const { file } = ok(e.call({ cmd: 'save' })), again = engine();
+  ok(again.call({ cmd: 'load', file })); assert.equal(state(again), state(e));
+});
+
+test('a file saved before the newer fields still opens', () => {
+  const old = JSON.parse(fs.readFileSync(new URL('./old-document.json', import.meta.url), 'utf8')), e = engine();
+  ok(e.call({ cmd: 'load', file: old }));
+  const now = doc(e).nodes;
+  assert.equal(now.length, old.nodes.length);
+  old.nodes.forEach((n, i) => { for (const k in n) assert.deepEqual(now[i][k], n[k], `${n.id}.${k}`); });
+  assert.deepEqual(boxes(e), Object.fromEntries(old.resolved.map((n) => [n.id, n])));
 });
 
 test('ops: order, move, delete, duplicate', () => {
@@ -424,10 +455,22 @@ test('speed with 2000 nodes', () => {
   assert.ok(resolve < 200);
 });
 
+// The random sequences are slow and independent, so each one runs in its own process. The rest runs
+// here meanwhile, except the speed test, which waits until the machine is quiet.
+const only = process.argv[3], [slow, rest] = [tests.filter(([n]) => n.startsWith('random')), tests.filter(([n]) => !n.startsWith('random') && !n.startsWith('speed'))];
 let failed = 0;
-for (const [name, run] of tests) {
-  const s = performance.now();
-  try { run(); console.log(`ok   ${name} (${(performance.now() - s).toFixed(0)} ms)`); } catch (err) { failed++; console.log(`FAIL ${name}\n     ${String(err.stack ?? err).split('\n').slice(0, 12).join('\n     ')}`); }
+const go = (list) => {
+  for (const [name, run] of list) {
+    const s = performance.now();
+    try { run(); console.log(`ok   ${name} (${(performance.now() - s).toFixed(0)} ms)`); } catch (err) { failed++; console.log(`FAIL ${name}\n     ${String(err.stack ?? err).split('\n').slice(0, 12).join('\n     ')}`); }
+  }
+};
+if (only) go(tests.filter(([n]) => n === only));
+else {
+  const others = slow.map(([name]) => new Promise((done) => spawn(process.execPath, [fileURLToPath(import.meta.url), file, name], { stdio: 'inherit' }).on('close', (code) => { if (code) failed++; done(); })));
+  go(rest);
+  await Promise.all(others);
+  go(tests.filter(([n]) => n.startsWith('speed')));
+  console.log(`${tests.length - failed} of ${tests.length} passed`);
 }
-console.log(`${tests.length - failed} of ${tests.length} passed`);
 process.exit(failed ? 1 : 0);

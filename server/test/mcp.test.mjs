@@ -8,6 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { client, here, serve } from './helpers.mjs';
 import { inspect } from '../src/inspect.mjs';
+import { findIcon, ICON_NAMES } from '../src/icons.mjs';
 
 const wasm = path.resolve(here, '../../engine/dist/engine.wasm');
 for (const engine of ['fake engine', 'engine.wasm']) test('all the tools work over stdio with the printed configuration: ' + engine, { skip: engine === 'engine.wasm' && !fs.existsSync(wasm) && 'not built' }, async t => {
@@ -44,6 +45,13 @@ for (const engine of ['fake engine', 'engine.wasm']) test('all the tools work ov
   assert.match(await ok('export_html', { id: 'card2' }), /doctype/);
   assert.equal(JSON.parse(await ok('get_document', { id: 'card2' })).nodes.length, 5);
 
+  if (engine === 'engine.wasm') {
+    const made = JSON.parse(await ok('create_nodes', { nodes: [{ id: 'i1', type: 'icon', name: 'Home', icon: 'home', parent: 'card2' }, { id: 'i2', type: 'icon', name: 'Search', icon: 'search', parent: 'card2' }] }));
+    assert.match(made.note, /home -> house/); assert.ok(!made.note.includes('search'));
+    assert.deepEqual(JSON.parse(await ok('get_document', { id: 'i1' })).nodes, [{ id: 'i1', type: 'icon', name: 'Home', parent: 'card2', fill: '#111111', icon: 'house' }]);
+    assert.match(JSON.parse(await ok('update_nodes', { updates: [{ id: 'i2', set: { icon: 'alert-triangle' } }] })).note, /triangle-exclamation-point/);
+  }
+
   for (const [name, args, re] of [
     ['create_nodes', { nodes: [{ type: 'rect', color: '#fff' }] }, /color/], ['create_nodes', { nodes: [{ type: 'button' }] }, /type|frame/],
     ['create_nodes', { nodes: [{ type: 'rect', fill: '$nope' }] }, /bad_value: .*\$nope/], ['get_document', { id: 'zzz' }, /unknown_node/], ['set_tokens', {}, /bad_request/],
@@ -52,6 +60,12 @@ for (const engine of ['fake engine', 'engine.wasm']) test('all the tools work ov
   const { drafts } = await web.cmd({ cmd: 'draft_list' });
   await web.cmd({ cmd: 'draft_discard', id: drafts[0].id });
   assert.match((await call('get_document')).text, /session has ended/);
+});
+
+test('any icon name leads to one of the set', () => {
+  for (const [a, b] of [['Search', 'search'], ['lucide:user', 'user'], ['trash-2', 'trash'], ['shopping_cart', 'shopping-cart'], ['arrow-right-circle', 'arrow-right'], ['', 'circle'], ['zzzz', 'circle']]) assert.equal(findIcon(a), b, a);
+  const words = ['home', 'pizza-slice', 'bicycle', 'calendar-clock', 'constructor', '__proto__', '<b>', 'a'.repeat(9999), null, 5];
+  for (const w of words) assert.ok(ICON_NAMES.includes(findIcon(w)), String(w).slice(0, 20));
 });
 
 test('inspect: overlaps count, a label on its background does not', () => {

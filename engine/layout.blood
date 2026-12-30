@@ -269,6 +269,7 @@ pub fn put_resolved(t: Tree, mut o: std.bytes.Bytes) {
             o.push_byte(']')
         } else { o.push_str("null") }
         if n.kind == Kind.Text { put_lines(n, b, mut o) }
+        if n.kind == Kind.Icon { put_str(mut o, "icon", n.icon) }
         o.push_byte('}')
     }
 }

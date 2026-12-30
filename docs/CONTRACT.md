@@ -31,7 +31,7 @@ Node (every field is always present in output; all but `type` are optional on in
 | Field | Type | Default / notes |
 |---|---|---|
 | `id` | string | `[A-Za-z0-9_-]{1,64}`; generated if missing |
-| `type` | `"frame" \| "rect" \| "ellipse" \| "text"` | only frames have children |
+| `type` | `"frame" \| "rect" \| "ellipse" \| "text" \| "icon"` | only frames have children |
 | `name` | string | defaults to the type |
 | `parent` | string | `""` = page root |
 | `x`,`y` | number | relative to the parent; ignored inside an auto-layout parent |
@@ -50,6 +50,7 @@ Node (every field is always present in output; all but `type` are optional on in
 | `text` | string | `""` |
 | `fontSize`, `fontWeight`, `lineHeight` | number | 16, 400, 1.4 (multiplier) |
 | `textAlign` | `"left" \| "center" \| "right"` | `left` |
+| `icon` | string | `""`; required for `icon` nodes and only for them: a name of the set in `engine/icons.blood` (Lucide, 24x24 line paths; the same set is in `web/js/icons.js`). Defaults of an icon: 24x24, `fill` `#111111` (its color), `strokeW` 2 = line weight on the 24 grid. It is drawn centered, as large as fits |
 
 Tokens: map of name to color, for example `primary` -> `#4f46e5`; used as `"$primary"`. An unknown token is `bad_value`.
 Text is measured with Arial/Helvetica advance widths (bold table from weight 600), so the web must draw `Arial, Helvetica, sans-serif`.
@@ -85,7 +86,7 @@ Ops:
 Generated ids: `n1`, `n2`... on main; `<draftId>_1`, `<draftId>_2`... in a draft. They never repeat an existing id, and replaying a draft yields the same ids.
 `rev` rises on every change to that target.
 
-Resolved node: `id`, `parent`, `type`, `name`, absolute `x`,`y`,`w`,`h`, `fill` and `stroke` with tokens replaced, `strokeW`, `radius`, `opacity` (multiplied by its ancestors), `clipRect` (`null` or `[x,y,w,h]`, intersection of clipping ancestors), and for text `lines: [{"text","x","y"}]` (absolute; `x` = left edge of the line, `y` = baseline), `fontSize`, `fontWeight`.
+Resolved node: `id`, `parent`, `type`, `name`, absolute `x`,`y`,`w`,`h`, `fill` and `stroke` with tokens replaced, `strokeW`, `radius`, `opacity` (multiplied by its ancestors), `clipRect` (`null` or `[x,y,w,h]`, intersection of clipping ancestors), and for text `lines: [{"text","x","y"}]` (absolute; `x` = left edge of the line, `y` = baseline), `fontSize`, `fontWeight`; for icons `icon`.
 
 ## 4. Server
 

@@ -5,6 +5,7 @@ import { isAuto, inAuto, freezeLayoutOps } from './tree.js';
 import { round2 } from './geometry.js';
 import { el, icon, menu, TYPE, plural } from './dom.js';
 import { picker, swatch } from './picker.js';
+import { visualSections } from './props-visual.js';
 
 const MIXED = Symbol('mixed');
 let host, updates = [], shape = null, uid = 0;
@@ -58,7 +59,7 @@ const sized = (...kids) => el('div', { class: 'sized' }, ...kids);
 function nodePanel(list) {
   const d = doc(), types = new Set(list.map(n => n.type)), one = list.length === 1;
   const isText = n => n.type === 'text', isFrame = n => n.type === 'frame', isBox = n => isFrame(n) || n.type === 'rect';
-  const notText = n => !isText(n), canHug = n => isText(n) || isAuto(n);
+  const notText = n => !isText(n) && n.type !== 'icon', canHug = n => isText(n) || isAuto(n);
   const canFill = n => inAuto(doc().tree, n.id), placed = n => !canFill(n);
   const some = f => list.some(f), all = f => list.every(f);
   const sizes = () => [
@@ -108,10 +109,11 @@ function nodePanel(list) {
       weight(isText),
       choice({ k: 'textAlign', label: 'Alinear', f: isText, options: [{ v: 'left', label: 'Izq.', title: 'Izquierda' }, { v: 'center', label: 'Centro' }, { v: 'right', label: 'Der.', title: 'Derecha' }] })),
     section('Color',
-      color({ k: 'fill', label: types.size === 1 && types.has('text') ? 'Tinta' : 'Relleno' }),
+      color({ k: 'fill', label: types.size === 1 && (types.has('text') || types.has('icon')) ? 'Tinta' : 'Relleno' }),
       some(notText) && [
         color({ k: 'stroke', label: 'Borde', f: notText }),
         pair(plain('strokeW', 'Grosor', { what: 'Grosor del borde', min: 0, f: notText }), el('span'))]),
+    ...visualSections({ some, section, pair, plain, choice, color, number, shared, set, tryOut, locked, updates, MIXED }),
   ];
   return panel.filter(Boolean);
 }

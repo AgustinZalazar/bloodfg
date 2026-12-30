@@ -2,6 +2,7 @@
 import { state, doc, readOnly } from './store.js';
 import { rectToScreen, rulerStep, union, HANDLES } from './geometry.js';
 import { topmost } from './tree.js';
+import { drawIcon } from './paint.js';
 
 export const RULER = 20;
 const FONT = 'Arial, Helvetica, sans-serif';
@@ -106,6 +107,7 @@ export class Renderer {
         }
         continue;
       }
+      if (n.type === 'icon') { drawIcon(ctx, n.icon, r, fill, n.strokeW); continue; }
       if (fill) {
         ctx.fillStyle = fill;
         if (n.type === 'ellipse' || n.radius) { ctx.beginPath(); n.type === 'ellipse' ? oval(ctx, r) : shape(ctx, r, n.radius); ctx.fill(); }

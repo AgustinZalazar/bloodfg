@@ -176,6 +176,8 @@ priv fn check_node(t: Tree, n: Node, parent: u32, set_w: bool, set_h: bool) fail
     if n.layout != Layout.None && n.kind != Kind.Frame {
         fail fault("bad_value", "`layout` is only for frames; this node is a ${n.kind.text()}")
     }
+    if n.kind == Kind.Icon && n.icon == "" { fail fault("bad_value", "an icon needs `icon`, its name in the set: {\"type\":\"icon\",\"icon\":\"search\"}") }
+    if n.kind != Kind.Icon && n.icon != "" { fail fault("bad_value", "`icon` is only for nodes of type icon; this one is a ${n.kind.text()}. Put an icon node inside a frame") }
     if set_w { check_size(t, n, parent, "sizeW", n.size_w)? }
     if set_h { check_size(t, n, parent, "sizeH", n.size_h)? }
 }
@@ -196,7 +198,8 @@ priv fn create(mut t: Tree, mut job: Job, j: std.json.DocNode, at: u64, strict: 
         "rect" => Kind.Rect
         "ellipse" => Kind.Ellipse
         "text" => Kind.Text
-        _ => fail fault("bad_value", "`type` must be one of: frame, rect, ellipse, text")
+        "icon" => Kind.Icon
+        _ => fail fault("bad_value", "`type` must be one of: frame, rect, ellipse, text, icon")
     }
     let id: str = ""
     if j.get("id") is .Some(v) { id = get_id("id", v)? }
