@@ -85,7 +85,8 @@ Ops:
 Generated ids: `n1`, `n2`... on main; `<draftId>_1`, `<draftId>_2`... in a draft. They never repeat an existing id, and replaying a draft yields the same ids.
 `rev` rises on every change to that target.
 
-Resolved node: `id`, `parent`, `type`, `name`, absolute `x`,`y`,`w`,`h`, `fill` and `stroke` with tokens replaced, `strokeW`, `radius`, `opacity` (multiplied by its ancestors), `clipRect` (`null` or `[x,y,w,h]`, intersection of clipping ancestors), and for text `lines: [{"text","x","y"}]` (absolute; `x` = left edge of the line, `y` = baseline), `fontSize`, `fontWeight`.
+Resolved node: `id`, `parent`, `type`, `name`, absolute `x`,`y`,`w`,`h`, `fill` and `stroke` with tokens replaced, `strokeW`, `radius`, `opacity` (multiplied by its ancestors), `clips` (list of `[x,y,w,h,radius]`, outermost first: the boxes of its clipping ancestors, with the radius they are drawn with; the node only shows inside all of them, and those that cannot cut anything are left out), `clipRect` (`null` or `[x,y,w,h]`, the intersection of those boxes without the round corners), and for text `lines: [{"text","x","y"}]` (absolute; `x` = left edge of the line, `y` = baseline), `fontSize`, `fontWeight`.
+Strokes are drawn inside the node's box, like a CSS border, so a clipping parent never cuts them.
 
 ## 4. Server
 

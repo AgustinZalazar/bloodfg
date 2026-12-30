@@ -21,11 +21,13 @@ pub struct Box {
     /// Only for texts.
     pub lines: Vec<Line> = []
     pub opacity: f64 = 1.0
-    pub clip: Option<Clip> = .None
+    /// What cuts it, outermost first: it only shows inside all of them.
+    pub clips: Vec<Clip> = []
 }
 
+/// The box of a clipping ancestor, with the corner radius it is drawn with.
 @derive(Copy)
-pub struct Clip { pub x: f64, pub y: f64, pub x2: f64, pub y2: f64 }
+pub struct Clip { pub x: f64, pub y: f64, pub x2: f64, pub y2: f64, pub r: f64 }
 
 /// The mode that applies: `hug` and `fill` act as `fixed` where they mean nothing, and a text with
 /// size 0 is automatic.
@@ -218,21 +220,28 @@ pub fn resolve(t: Tree, start: u32) -> Vec<Box> {
         } else {
             let p = all[i].parent.to_u64()
             all[i].opacity = own * all[p].opacity
-            all[i].clip = inner_clip(t.node(all[p]), all[p])
+            all[i].clips = inner_clips(t.node(all[p]), all[p])
         }
         place_children(t, mut all, i)
     }
     all
 }
 
-/// The clip that a parent passes to its children.
-priv fn inner_clip(n: Node, b: Box) -> Option<Clip> {
-    if !n.clip { return b.clip }
-    let own = Clip { x: b.x, y: b.y, x2: b.x + b.w, y2: b.y + b.h }
-    let .Some(up) = b.clip else { return .Some(own) }
-    let x = std.f64.max(own.x, up.x)
-    let y = std.f64.max(own.y, up.y)
-    .Some(Clip { x: x, y: y, x2: std.f64.max(x, std.f64.min(own.x2, up.x2)), y2: std.f64.max(y, std.f64.min(own.y2, up.y2)) })
+/// The clips that a parent passes to its children. Frames clip by default, so an ancestor that
+/// cannot cut anything the new clip leaves visible is dropped to keep the lists short.
+priv fn inner_clips(n: Node, b: Box) -> Vec<Clip> {
+    let out: Vec<Clip> = []
+    let r = std.f64.min(n.radius, std.f64.min(b.w, b.h) / 2.0)
+    let own = Clip { x: b.x, y: b.y, x2: b.x + b.w, y2: b.y + b.h, r: r }
+    for c in b.clips { if !n.clip || !holds(c, own) { out.push(c) } }
+    if n.clip { out.push(own) }
+    out
+}
+
+/// Whether `a` surely contains the whole box of `b`: inside it and clear of its rounded corners.
+priv fn holds(a: Clip, b: Clip) -> bool {
+    let inside = b.x >= a.x && b.y >= a.y && b.x2 <= a.x2 && b.y2 <= a.y2
+    inside && ((b.x >= a.x + a.r && b.x2 <= a.x2 - a.r) || (b.y >= a.y + a.r && b.y2 <= a.y2 - a.r))
 }
 
 /// Thousandths of a pixel are enough and keep 0.1 + 0.2 out of the output.
@@ -259,18 +268,41 @@ pub fn put_resolved(t: Tree, mut o: std.bytes.Bytes) {
         put_f64(mut o, "strokeW", n.stroke_w)
         put_f64(mut o, "radius", n.radius)
         put_f64(mut o, "opacity", std.f64.round(b.opacity * 1000000.0) / 1000000.0)
-        put_key(mut o, "clipRect")
-        if b.clip is .Some(c) {
-            o.push_byte('[')
-            for v in [c.x, c.y, c.x2 - c.x, c.y2 - c.y] {
-                put_sep(mut o)
-                put_num(mut o, rounded(v))
-            }
-            o.push_byte(']')
-        } else { o.push_str("null") }
+        put_clips(b.clips, mut o)
         if n.kind == Kind.Text { put_lines(n, b, mut o) }
         o.push_byte('}')
     }
+}
+
+/// `clipRect` (the intersection of the boxes, or null) and `clips`.
+priv fn put_clips(clips: Vec<Clip>, mut o: std.bytes.Bytes) {
+    put_key(mut o, "clipRect")
+    if clips.len() == 0 { o.push_str("null") } else {
+        let c = clips[0]
+        for k in clips {
+            c.x = std.f64.max(c.x, k.x)
+            c.y = std.f64.max(c.y, k.y)
+            c.x2 = std.f64.max(c.x, std.f64.min(c.x2, k.x2))
+            c.y2 = std.f64.max(c.y, std.f64.min(c.y2, k.y2))
+        }
+        put_numbers(mut o, [c.x, c.y, c.x2 - c.x, c.y2 - c.y])
+    }
+    put_key(mut o, "clips")
+    o.push_byte('[')
+    for k in clips {
+        put_sep(mut o)
+        put_numbers(mut o, [k.x, k.y, k.x2 - k.x, k.y2 - k.y, k.r])
+    }
+    o.push_byte(']')
+}
+
+priv fn put_numbers(mut o: std.bytes.Bytes, list: Vec<f64>) {
+    o.push_byte('[')
+    for v in list {
+        put_sep(mut o)
+        put_num(mut o, rounded(v))
+    }
+    o.push_byte(']')
 }
 
 priv fn put_lines(n: Node, b: Box, mut o: std.bytes.Bytes) {

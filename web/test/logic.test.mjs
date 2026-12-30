@@ -45,13 +45,24 @@ test('snapRect picks the closest line and returns its guide', () => {
 });
 test('hitTest: paint order, ellipse corners and clipping', () => {
   const list = [
-    { id: 'a', type: 'frame', parent: '', x: 0, y: 0, w: 100, h: 100, clipRect: null },
-    { id: 'b', type: 'ellipse', parent: 'a', x: 50, y: 50, w: 100, h: 100, clipRect: [0, 0, 100, 100] },
+    { id: 'a', type: 'frame', parent: '', x: 0, y: 0, w: 100, h: 100, clips: [] },
+    { id: 'b', type: 'ellipse', parent: 'a', x: 50, y: 50, w: 100, h: 100, clips: [[0, 0, 100, 100, 0]] },
   ];
   assert.equal(hitTest(list, { x: 90, y: 90 }), 'b');
   assert.equal(hitTest(list, { x: 52, y: 52 }), 'a');
   assert.equal(hitTest(list, { x: 120, y: 100 }), null);
   assert.deepEqual(inMarquee(list, { x: 0, y: 0, w: 5, h: 5 }, ''), ['a']);
+});
+test('hitTest: the round corner of a clipping parent is not the child', () => {
+  const list = [
+    { id: 'page', type: 'frame', parent: '', x: 0, y: 0, w: 500, h: 500, clips: [] },
+    { id: 'bar', type: 'rect', parent: 'phone', x: 0, y: 150, w: 100, h: 50, clips: [[0, 0, 100, 200, 40]] },
+  ];
+  assert.equal(hitTest(list, { x: 3, y: 197 }), 'page');
+  assert.equal(hitTest(list, { x: 97, y: 197 }), 'page');
+  assert.equal(hitTest(list, { x: 50, y: 199 }), 'bar');
+  assert.equal(hitTest(list, { x: 1, y: 155 }), 'bar');
+  assert.equal(hitTest(list, { x: 15, y: 185 }), 'bar');
 });
 test('hitHandle: corners, sides and free middle', () => {
   const box = { x: 0, y: 0, w: 100, h: 60 };

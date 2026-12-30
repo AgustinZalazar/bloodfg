@@ -1,10 +1,18 @@
 // Hit testing over the resolved nodes (paint order, absolute coordinates).
 import { contains, intersects } from './geometry.js';
 
+/** Whether `p` is inside a clip `[x, y, w, h, radius]`. */
+export function inRound([x, y, w, h, radius], p) {
+  if (!contains({ x, y, w, h }, p)) return false;
+  // Distance past the centre of the nearest corner, 0 along the straight sides.
+  const dx = Math.max(x + radius - p.x, p.x - x - w + radius, 0), dy = Math.max(y + radius - p.y, p.y - y - h + radius, 0);
+  return dx * dx + dy * dy <= radius * radius;
+}
+
 export function inNode(n, p, slack = 0) {
   const r = { x: n.x - slack, y: n.y - slack, w: n.w + slack * 2, h: n.h + slack * 2 };
   if (!contains(r, p)) return false;
-  if (n.clipRect && !contains({ x: n.clipRect[0], y: n.clipRect[1], w: n.clipRect[2], h: n.clipRect[3] }, p)) return false;
+  if (!n.clips.every(c => inRound(c, p))) return false;
   if (n.type !== 'ellipse') return true;
   const a = r.w / 2, b = r.h / 2;
   if (!a || !b) return false;

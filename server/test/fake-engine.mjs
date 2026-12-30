@@ -49,7 +49,7 @@ export function fakeEngine() {
         const x = px + (ph && ph.layout !== 'none' ? ph.padX + (ph.layout === 'row' ? at : 0) : n.x), y = py + (ph && ph.layout !== 'none' ? ph.padY + (ph.layout === 'col' ? at : 0) : n.y);
         at += (ph?.layout === 'row' ? w : h) + (ph?.gap ?? 0);
         const c = v => v[0] === '$' ? d.tokens[v.slice(1)] : v;
-        out.push({ id: n.id, parent: n.parent, type: n.type, name: n.name, x, y, w, h, fill: c(n.fill), stroke: c(n.stroke), strokeW: n.strokeW, radius: n.radius, opacity: n.opacity, clipRect: null,
+        out.push({ id: n.id, parent: n.parent, type: n.type, name: n.name, x, y, w, h, fill: c(n.fill), stroke: c(n.stroke), strokeW: n.strokeW, radius: n.radius, opacity: n.opacity, clipRect: null, clips: [],
           ...(n.type === 'text' ? { lines: n.text ? [{ text: n.text, x, y: y + n.fontSize }] : [], fontSize: n.fontSize, fontWeight: n.fontWeight } : {}) });
         walk(n.id, x, y, n);
       }

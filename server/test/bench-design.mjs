@@ -22,14 +22,18 @@ function svg(nodes) {
   const w = Math.max(...roots.map(n => n.x + n.w)) + 40 - x, h = Math.max(...roots.map(n => n.y + n.h)) + 40 - y;
   let defs = '', body = '';
   nodes.forEach((n, i) => {
-    if (n.clipRect) defs += `<clipPath id="c${i}"><rect x="${n.clipRect[0]}" y="${n.clipRect[1]}" width="${n.clipRect[2]}" height="${n.clipRect[3]}"/></clipPath>`;
-    const a = `opacity="${n.opacity}"${n.clipRect ? ` clip-path="url(#c${i})"` : ''}`;
+    // Like the canvas: inside every ancestor's rounded box, strokes inside the node's own box.
+    n.clips.forEach(([cx, cy, cw, ch, r], k) => { defs += `<clipPath id="c${i}-${k}"><rect x="${cx}" y="${cy}" width="${cw}" height="${ch}" rx="${r}"/></clipPath>`; body += `<g clip-path="url(#c${i}-${k})">`; });
+    const a = `opacity="${n.opacity}"`;
+    const shape = (d, paint) => n.type === 'ellipse' ? `<ellipse cx="${n.x + n.w / 2}" cy="${n.y + n.h / 2}" rx="${n.w / 2 - d}" ry="${n.h / 2 - d}" ${a} ${paint}/>`
+      : `<rect x="${n.x + d}" y="${n.y + d}" width="${n.w - 2 * d}" height="${n.h - 2 * d}" rx="${Math.max(0, Math.min(n.radius, n.w / 2, n.h / 2) - d)}" ${a} ${paint}/>`;
     if (n.type === 'text') body += n.lines.map(l => `<text ${a} x="${l.x}" y="${l.y}" fill="${n.fill || 'none'}" font-size="${n.fontSize}" font-weight="${n.fontWeight}" xml:space="preserve">${esc(l.text)}</text>`).join('');
     else {
-      const paint = `${a} fill="${n.fill || 'none'}" stroke="${n.stroke || 'none'}" stroke-width="${n.strokeW}"`;
-      body += n.type === 'ellipse' ? `<ellipse cx="${n.x + n.w / 2}" cy="${n.y + n.h / 2}" rx="${n.w / 2}" ry="${n.h / 2}" ${paint}/>`
-        : `<rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="${Math.min(n.radius, n.w / 2, n.h / 2)}" ${paint}/>`;
+      if (n.fill) body += shape(0, `fill="${n.fill}"`);
+      const s = Math.min(n.strokeW, n.w, n.h);
+      if (n.stroke && s > 0) body += shape(s / 2, `fill="none" stroke="${n.stroke}" stroke-width="${s}"`);
     }
+    body += '</g>'.repeat(n.clips.length);
   });
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x} ${y} ${w} ${h}" width="${w}" height="${h}" font-family="Arial, Helvetica, sans-serif" style="font-kerning:none;background:#b4b6b3"><defs>${defs}</defs>${body}</svg>`;
 }
