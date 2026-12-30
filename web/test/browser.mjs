@@ -334,7 +334,7 @@ const groups = {
     await q.js("location.href = '/'"); await sleep(400);
     await p.js(`document.querySelector('[data-id="${server.url.split('/').at(-1)}"] a').click()`); await editor('Casa <b>Pepe');
     await arrive(`state.drafts.length && (S.setView('${draft}'), document.querySelector('.log')?.textContent.includes('lento'))`, 'the conversation is back');
-    const steps = await p.js('return doc().nodes.length'); await p.until(`doc().nodes.length > ${steps}`, 'and it goes on'); await p.shot('talk-back');
+    await p.until(`state.view === '${draft}' && doc()`, 'the draft'); const steps = await p.js('return doc().nodes.length'); await p.until(`doc().nodes.length > ${steps}`, 'and it goes on'); await p.shot('talk-back');
     await p.button('Detener', '#agent'); await p.until('!state.talks.get(state.view)?.run', 'stopped');
     // the trash: it says what is lost, gives back, and erases only after asking again
     await p.js("location.href = '/'"); await start(); await option('Casa <b>Pepe</b>', 'Mover a la papelera'); await said('Se perderá el borrador', 'dialog'); await p.shot('trash-ask');
