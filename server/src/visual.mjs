@@ -67,6 +67,7 @@ export function tidy(n, changed) {
   const out = { ...n };
   if (typeof n.gradient === 'string') out.gradient = tidyGradient(n.gradient);
   if (typeof n.shadow === 'string') out.shadow = tidyShadow(n.shadow);
+  if (typeof n.image === 'string' && n.image.trim().toLowerCase() === 'none') out.image = '';
   if (typeof n.icon === 'string' && n.icon) {
     out.icon = findIcon(n.icon);
     if (out.icon !== n.icon) changed?.set(n.icon, out.icon);

@@ -325,6 +325,9 @@ function placeIn(w) {
   return { parent, index, at };
 }
 
+/** Where something dropped on the canvas goes. */
+export const dropSpot = e => { const w = world(local(e)); return { ...placeIn(w), w }; };
+
 async function create(g) {
   const type = state.tool, { parent, index, at } = placeIn(g.w);
   const drawn = g.rect && (g.rect.w > 2 || g.rect.h > 2) ? g.rect : null;

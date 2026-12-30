@@ -54,6 +54,8 @@ Node (every field is always present in output; all but `type` are optional on in
 | `gradient` | string | `""`. Linear gradient painted over `fill`, only for frame, rect and ellipse: `"<angle> <color> <color>..."`, 2 to 6 colors (hex or `$token`), each with an optional position in %: `"135 $primary #0ea5e9@80"`. Angles as in CSS: 90 to the right, 180 down |
 | `shadow` | string | `""`. Outer shadows, only for frame, rect and ellipse: `"<x> <y> <blur> <spread> <color>"`, up to 4 separated by commas, the first on top, as in CSS `box-shadow`. `spread` may be left out on input |
 | `font` | string | `""` = Arial. Only for texts, not inherited: `Inter`, `DM Sans`, `Space Grotesk`, `Bricolage Grotesque`, `Fraunces`, `Playfair Display`, `Lora` or `JetBrains Mono` (`web/fonts`, regular and bold) |
+| `image` | string | `""`. Only for frame, rect and ellipse: the id of a picture of the document (32 hex characters, see Images in section 4), painted over `fill` and under `gradient`. The engine does not check that it exists |
+| `fit` | `"cover" \| "contain"` | `cover`: how `image` fills the box, centered, as in CSS `background-size` |
 
 Tokens: map of name to color, for example `primary` -> `#4f46e5`; used as `"$primary"`. An unknown token is `bad_value`.
 Text is measured with Arial/Helvetica advance widths (bold table from weight 600), so the web must draw `Arial, Helvetica, sans-serif`. A bundled font is measured with its own widths and its own ascent and descent; characters it lacks are measured and drawn in Arial. Neither kerning nor ligatures are used.
@@ -89,7 +91,7 @@ Ops:
 Generated ids: `n1`, `n2`... on main; `<draftId>_1`, `<draftId>_2`... in a draft. They never repeat an existing id, and replaying a draft yields the same ids.
 `rev` rises on every change to that target.
 
-Resolved node: `id`, `parent`, `type`, `name`, absolute `x`,`y`,`w`,`h`, `fill` and `stroke` with tokens replaced, `strokeW`, `radius`, `opacity` (multiplied by its ancestors), `clipRect` (`null` or `[x,y,w,h]`, intersection of clipping ancestors), and for text `lines: [{"text","x","y"}]` (absolute; `x` = left edge of the line, `y` = baseline), `fontSize`, `fontWeight`, and `font` when it is not Arial; for icons `icon`. When set, `gradient` is `{"angle","stops":[["#rrggbb",0..1],...]}` and `shadow` is `[[x,y,blur,spread,"#rrggbbaa"],...]`, with tokens replaced.
+Resolved node: `id`, `parent`, `type`, `name`, absolute `x`,`y`,`w`,`h`, `fill` and `stroke` with tokens replaced, `strokeW`, `radius`, `opacity` (multiplied by its ancestors), `clipRect` (`null` or `[x,y,w,h]`, intersection of clipping ancestors), and for text `lines: [{"text","x","y"}]` (absolute; `x` = left edge of the line, `y` = baseline), `fontSize`, `fontWeight`, and `font` when it is not Arial; for icons `icon`. When set, `gradient` is `{"angle","stops":[["#rrggbb",0..1],...]}` and `shadow` is `[[x,y,blur,spread,"#rrggbbaa"],...]`, with tokens replaced. `image` comes with `fit`, also only when set.
 
 ## 4. Server
 
@@ -102,6 +104,9 @@ the browser gets it in a `SameSite=Strict; HttpOnly` cookie with the page; agent
 HTTP:
 - `POST /api/engine`: an engine command, returns its response. A Bearer caller has a session token bound to a draft: it may only `apply`, `doc`, `resolve`, `draft_diff` and `export_html` on that draft; the server enforces it.
 - `POST /api/render` `{"id"?}`, Bearer only: pictures of the session's draft, `{"ok":true,"images":[{"x","y","w","h","scale","png"}]}` (`png` in base64, page coordinates, at most 3 pictures of 1400x1500 and 3.5 MB together). Errors: `unknown_node`, `no_picture` (no Chrome or Edge, nothing to see, or it failed). An installed Chrome or Edge without a window, with a temporary profile, runs the editor's `web/js/render.js`; content enters as data painted on a canvas and the page has no network. `BLOODFG_BROWSER` chooses another browser.
+- Images. `POST /api/images` from the editor page (cookie and Origin; the body is the file, `x-name` its name URI-encoded): `{"ok":true,"id","name","ext","w","h","bytes"}`, or `bad_value` (not PNG, JPEG or WebP by its bytes) or `limit` (10 MB, 10000 px per side, 40 megapixels; 500 images or 500 MB in all). Files are kept in `data/assets/<id>.<ext>`, the id being a hash of the content; nothing deletes them. The page writes every picture again as WebP of at most 2400 px before sending it, which also drops the metadata of photos. The same URL with a Bearer token returns what the AI may use: `{"ok":true,"images":[{"id","name","w","h"}],"picture"}` (the newest 24, `picture` = PNG sheet in base64, or `""`). An agent's `apply` with an unknown `image` is `bad_value`.
+- `GET /assets/<id>`: the image, only with the cookie of the page.
+- `export_html` names the fonts and writes each image as `var(--img-<id>,none)`. The editor adds the bundled fonts and the images to the page as `data:` URLs (`web/js/fonts.js`, `embed`); an AI gets the page without them.
 
 WebSocket `/ws`, JSON messages.
 
@@ -130,4 +135,4 @@ For each run it removes API key variables from the child's environment (`ANTHROP
 Each run: new draft, session token, empty temporary folder as cwd, only the bloodfg MCP server, no file or shell tools wherever the CLI allows it.
 Any other MCP client can connect too: `npm run mcp-config` prints the configuration and creates a draft for it.
 
-MCP tools: `get_document`, `get_selection`, `create_nodes`, `update_nodes`, `move_node`, `delete_nodes`, `duplicate_node`, `set_tokens`, `inspect_layout` (compact resolved tree plus warnings: overflow, overlaps, empty text), `export_html`, `view_design` (PNG of a frame or the page).
+MCP tools: `get_document`, `get_selection`, `create_nodes`, `update_nodes`, `move_node`, `delete_nodes`, `duplicate_node`, `set_tokens`, `inspect_layout` (compact resolved tree plus warnings: overflow, overlaps, empty text), `export_html`, `view_design` (PNG of a frame or the page), `list_images` (the person's images, with thumbnails).

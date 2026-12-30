@@ -4,6 +4,7 @@ import { rectToScreen, rulerStep, union, HANDLES } from './geometry.js';
 import { topmost } from './tree.js';
 import { drawIcon, drawShadows, linear, reach } from './paint.js';
 import { load, stack } from './fonts.js';
+import { drawImage, loadImage } from './images.js';
 
 export const RULER = 20;
 
@@ -71,8 +72,8 @@ export class Renderer {
     return c;
   }
 
-  /** Waits for the fonts of a document; the editor does not, it paints again when they come. */
-  ready(d) { return Promise.all([...new Set(d.res.map(n => n.font))].map(load)); }
+  /** Waits for the fonts and images of a document; the editor does not, it paints again when they come. */
+  ready(d) { return Promise.all([...[...new Set(d.res.map(n => n.font))].map(load), ...d.res.filter(n => n.image).map(n => loadImage(n.image))]); }
 
   nodes(d, view) {
     const { ctx } = this, z = state.viewport.z, memo = new Map();
@@ -116,8 +117,11 @@ export class Renderer {
       }
       if (n.type === 'icon') { drawIcon(ctx, n.icon, r, fill, n.strokeW); continue; }
       if (n.shadow) drawShadows(ctx, n.shadow, r, n.radius, n.type === 'ellipse');
-      for (const paint of [fill, n.gradient && linear(ctx, n.gradient, r)]) {
-        if (!paint) continue;
+      const picture = n.image ? loadImage(n.image) : null;
+      if (picture instanceof Promise) picture.then(() => this.paint());
+      for (const paint of [fill, picture, n.gradient && linear(ctx, n.gradient, r)]) {
+        if (!paint || paint instanceof Promise) continue;
+        if (paint === picture) { drawImage(ctx, picture, r, n.fit, () => (n.type === 'ellipse' ? oval(ctx, r) : shape(ctx, r, n.radius))); continue; }
         ctx.fillStyle = paint;
         if (n.type === 'ellipse' || n.radius) { ctx.beginPath(); n.type === 'ellipse' ? oval(ctx, r) : shape(ctx, r, n.radius); ctx.fill(); }
         else ctx.fillRect(r.x, r.y, r.w, r.h);

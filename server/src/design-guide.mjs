@@ -8,7 +8,7 @@ HOW THE DOCUMENT WORKS
 - Text has a real measured size. By default it hugs. For a paragraph that must wrap, use sizeW "fill" (or "fixed" with w) and leave sizeH "hug".
 - The background of a new frame is white. Set fill "" on frames that only group other nodes.
 - Colors are "#rrggbb", "#rrggbbaa", "" (none) or "$token".
-- There are no images. Suggest an image with a plain rect or frame.
+- The only images are the ones that the person added: list_images shows them when there are any. Otherwise suggest a picture with shapes, a gradient or a large icon, never with a box that says "image". For text over an image, use a frame with the image, a dark gradient such as "180 #00000000 #000000b3" in the same frame, and the text inside.
 
 HOW TO WORK
 1. Call get_document (and get_selection if the request points at "this" or a selection). Reuse the tokens, spacing and style that already exist. Change existing nodes when asked to; never touch unrelated ones.

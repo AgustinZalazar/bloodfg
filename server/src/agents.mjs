@@ -34,6 +34,7 @@ export class AgentManager {
    * @param {(label: string) => any} o.newDraft
    * @param {(run: string, draft: string, ev: any) => void} o.emit
    * @param {(draft: string) => boolean} o.isEmpty
+   * @param {() => number} [o.imageCount] pictures that the person added
    * @param {import('./live.mjs').LivePreview} o.live
    */
   constructor(o) {
@@ -188,7 +189,9 @@ export class AgentManager {
       });
       const picked = selection.length ? `\n\n[The user has ${selection.length} node(s) selected in the editor. Call get_selection to see them; "this" or "these" means the selection.]` : '';
       const blank = this.o.isEmpty(draft) ? '\n\n[The document is empty: there is nothing to read, so start drawing without calling get_document.]' : '';
-      proc.stdin.end(prompt + picked + blank);
+      const count = this.o.imageCount?.() ?? 0;
+      const images = count ? `\n\n[The person added ${count} image(s) that you can use: call list_images to see them if the design has a place for them.]` : '';
+      proc.stdin.end(prompt + picked + blank + images);
     } catch (e) {
       stop(`Could not start ${a.name}: ${/** @type {Error} */ (e).message}`);
     }

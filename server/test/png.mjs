@@ -15,3 +15,17 @@ export function decode(base64) {
   }
   return { w, h, px: (x, y) => px.subarray((y * w + x) * n, (y * w + x) * n + 3), at: (x, y) => '#' + px.subarray((y * w + x) * n, (y * w + x) * n + 3).toString('hex') };
 }
+
+/** An RGB PNG whose pixels come from `color(x, y)`. */
+export function encode(w, h, color) {
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw.set(color(x, y), y * (w * 3 + 1) + 1 + x * 3);
+  const chunk = (type, data) => {
+    const b = Buffer.concat([Buffer.alloc(4), Buffer.from(type), data, Buffer.alloc(4)]);
+    b.writeUInt32BE(data.length, 0); b.writeUInt32BE(zlib.crc32(b.subarray(4, -4)), b.length - 4);
+    return b;
+  };
+  const head = Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 8, 2, 0, 0, 0]);
+  head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}

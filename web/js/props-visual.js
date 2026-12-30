@@ -1,15 +1,16 @@
-// Controls of the visual fields: fonts, gradients, shadows and icons. props.js builds the panel and lends its helpers.
+// Controls of the visual fields: fonts, images, gradients, shadows and icons. props.js builds the panel and lends its helpers.
 import { el, menu, popover, closePopover } from './dom.js';
-import { doc } from './store.js';
+import { doc, state } from './store.js';
 import { picker, swatch } from './picker.js';
 import { FONTS } from './fonts.js';
+import { chooseFile, upload } from './images.js';
 import { ICON_PATHS } from './icons.js';
 
 /** The sections for the current selection; `p` are the helpers of props.js. */
 export function visualSections(p) {
   const isIcon = n => n.type === 'icon', isShape = n => ['frame', 'rect', 'ellipse'].includes(n.type);
   return [
-    p.some(isShape) && p.section('Efectos', gradientField(p, isShape), shadowField(p, isShape)),
+    p.some(isShape) && p.section('Efectos', imageField(p, isShape), gradientField(p, isShape), shadowField(p, isShape)),
     p.some(isIcon) && p.section('Icono', iconField(p, isIcon),
       p.pair(p.plain('strokeW', 'Grosor', { what: 'Grosor de la línea, en una cuadrícula de 24', min: 0, step: 0.5, f: isIcon }), el('span'))),
   ];
@@ -47,7 +48,7 @@ function effect(p, f, { k, label, options, title, parts }) {
     const now = mixed || !v ? '' : String(parts.size(v));
     if (now !== shape) {
       shape = now;
-      const made = now ? parts.build(() => { const x = get(); return typeof x === 'string' && x ? x : v; }, save) : { rows: [], paints: [] };
+      const made = now ? parts.build(() => { const x = get(); return typeof x === 'string' && x ? x : v; }, x => { const old = get(); if (typeof old === 'string' && old) save(x); }) : { rows: [], paints: [] };
       paints = made.paints;
       body.replaceChildren(...made.rows);
       body.style.display = now ? 'grid' : 'none';
@@ -60,14 +61,22 @@ function effect(p, f, { k, label, options, title, parts }) {
 /** A number inside an effect. */
 function amount(p, k, label, get, put, { min = -1000, max = 1000 } = {}) {
   const input = el('input', { 'data-k': k, inputMode: 'decimal', autocomplete: 'off', 'aria-label': label });
-  const write = () => { input.value = String(get()).replace('.', ','); };
-  const save = () => { const v = parseFloat(input.value.replace(',', '.')); if (Number.isFinite(v) && v !== get()) put(Math.min(max, Math.max(min, Math.round(v * 100) / 100))); };
-  input.addEventListener('blur', () => { save(); });
+  // What was typed belongs to the layers that were selected then: it is never saved in others.
+  const owners = () => [...state.selection].join();
+  let typed = null;
+  const write = () => { typed = null; input.value = String(get()).replace('.', ','); };
+  const save = () => {
+    if (typed === null || typed !== owners()) return;
+    typed = null;
+    const v = parseFloat(input.value.replace(',', '.')); if (Number.isFinite(v) && v !== get()) put(Math.min(max, Math.max(min, Math.round(v * 100) / 100)));
+  };
+  input.addEventListener('input', () => { typed = owners(); });
+  input.addEventListener('blur', save);
   input.addEventListener('keydown', e => {
     if (e.key === 'Enter') { save(); input.select(); }
     if (e.key === 'Escape') { write(); input.blur(); e.stopPropagation(); }
   });
-  return { row: el('div', { class: 'field num' }, el('label', {}, label), input), paint: () => { if (document.activeElement !== input) write(); input.disabled = p.locked(); } };
+  return { row: el('div', { class: 'field num' }, el('label', {}, label), input), paint: () => { if (typed === null || typed !== owners()) write(); input.disabled = p.locked(); } };
 }
 
 function gradientField(p, f) {
@@ -88,6 +97,23 @@ function gradientField(p, f) {
       },
     },
   });
+}
+
+/** The picture of a shape: choosing a file, how it fills the box, taking it out. */
+function imageField(p, f) {
+  const get = () => p.shared(n => n.image, f), fit = () => p.shared(n => n.fit, f);
+  const pick = async () => { const file = await chooseFile(), im = file && await upload(file); if (im) p.set({ image: im.id }, 'Imagen', f); };
+  const b = el('button', { type: 'button', class: 'select', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-k': 'image', onclick: () => {
+    if (get() === '') return pick();
+    menu(b, [{ label: 'Cambiar imagen…', run: pick }, ...[['Llenar y recortar', 'cover'], ['Mostrar entera', 'contain']].map(([label, v]) => ({ label, checked: fit() === v, run: () => p.set({ fit: v }, 'Encaje', f) })), { label: 'Quitar imagen', run: () => p.set({ image: '' }, 'Quitar imagen', f) }]);
+  } });
+  p.updates.push(() => {
+    const v = get();
+    b.textContent = v === p.MIXED ? 'Varias' : !v ? 'Elegir…' : fit() === 'contain' ? 'Entera' : fit() === 'cover' ? 'Recortada' : 'Varios';
+    b.setAttribute('aria-label', `Imagen: ${b.textContent}`);
+    b.disabled = p.locked();
+  });
+  return el('div', { class: 'field row' }, el('span', { class: 'label' }, 'Imagen'), b);
 }
 
 /** The font of the texts. */

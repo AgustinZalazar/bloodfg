@@ -61,6 +61,9 @@ pub struct Node {
     pub shadow: str = ""
     /// Only for texts: a name of fonts.blood, or empty for Arial.
     pub font: str = ""
+    /// The id of a picture that the server keeps, and whether it covers the box or fits inside.
+    pub image: str = ""
+    pub contain: bool = false
 }
 
 pub fn Kind.text(k: Kind) -> str {
@@ -106,7 +109,7 @@ pub fn Node.new(id: str, kind: Kind) -> Node {
     n
 }
 
-pub fn Node.bytes(n: Node) -> u64 { n.id.len() + n.name.len() + n.text.len() + n.icon.len() + n.gradient.len() + n.shadow.len() + n.font.len() }
+pub fn Node.bytes(n: Node) -> u64 { n.id.len() + n.name.len() + n.text.len() + n.icon.len() + n.gradient.len() + n.shadow.len() + n.font.len() + n.image.len() }
 
 pub fn valid_name(s: str, max: u64) -> bool {
     let b: [u8] = s
@@ -253,12 +256,34 @@ pub fn Node.set_field(mut n: Node, key: str, v: std.json.DocNode) -> bool fails 
                 fail fault("bad_value", "`font`: there is no font \"${cut(n.font)}\"; use one of: $FONT_NAMES, or \"\" for Arial")
             }
         }
+        "image" => {
+            n.image = get_text(key, v)?
+            if n.image != "" && !valid_image(n.image) {
+                fail fault("bad_value", "`image` must be the id of an image of this document (32 characters), or \"\" for none")
+            }
+        }
+        "fit" => {
+            n.contain = match v.as_str() ?? "" {
+                "cover" => false
+                "contain" => true
+                _ => fail one_of(key, "cover, contain")
+            }
+        }
         _ => { return false }
     }
     true
 }
 
-pub const FIELDS: str = "name, x, y, w, h, sizeW, sizeH, fill, stroke, strokeW, radius, opacity, visible, clip, layout, gap, padX, padY, align, justify, text, fontSize, fontWeight, lineHeight, textAlign, icon, gradient, shadow, font"
+priv fn valid_image(s: str) -> bool {
+    let b: [u8] = s
+    if b.len() != 32 { return false }
+    for c in b { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false } }
+    true
+}
+
+pub fn Node.fit(n: Node) -> str { if n.contain { "contain" } else { "cover" } }
+
+pub const FIELDS: str = "name, x, y, w, h, sizeW, sizeH, fill, stroke, strokeW, radius, opacity, visible, clip, layout, gap, padX, padY, align, justify, text, fontSize, fontWeight, lineHeight, textAlign, icon, gradient, shadow, font, image, fit"
 
 /// A number as JSON: integers without a fraction, everything else shortest round-trip.
 pub fn put_num(mut o: std.bytes.Bytes, x: f64) {
@@ -343,5 +368,7 @@ pub fn Node.put(n: Node, parent: str, mut o: std.bytes.Bytes) {
     put_str(mut o, "gradient", n.gradient)
     put_str(mut o, "shadow", n.shadow)
     put_str(mut o, "font", n.font)
+    put_str(mut o, "image", n.image)
+    put_str(mut o, "fit", n.fit())
     o.push_byte('}')
 }

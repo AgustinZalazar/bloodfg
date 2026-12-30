@@ -31,7 +31,7 @@ test('defaults of each type', () => {
   assert.deepEqual(frame, {
     id: 'n1', type: 'frame', name: 'frame', parent: '', x: 0, y: 0, w: 100, h: 100, sizeW: 'fixed', sizeH: 'fixed',
     fill: '#ffffff', stroke: '', strokeW: 1, radius: 0, opacity: 1, visible: true, clip: true, layout: 'none', gap: 0,
-    padX: 0, padY: 0, align: 'start', justify: 'start', text: '', fontSize: 16, fontWeight: 400, lineHeight: 1.4, textAlign: 'left', icon: '', gradient: '', shadow: '', font: '',
+    padX: 0, padY: 0, align: 'start', justify: 'start', text: '', fontSize: 16, fontWeight: 400, lineHeight: 1.4, textAlign: 'left', icon: '', gradient: '', shadow: '', font: '', image: '', fit: 'cover',
   });
   assert.deepEqual([shape.fill, shape.clip, text.fill, text.w, text.h, text.sizeW, text.sizeH], ['#d9d9d9', false, '#111111', 0, 0, 'hug', 'hug']);
 });
@@ -92,6 +92,18 @@ test('fonts: own widths and baseline, Arial for what they lack', () => {
   assert.match(bad(apply(e, [{ op: 'update', id: 'a', set: { font: "x';}" } }]), 'bad_value'), /Space Grotesk/);
   bad(apply(e, [create({ type: 'rect', font: 'Inter' })]), 'bad_value');
   ok(apply(e, [{ op: 'update', id: 'i', set: { font: '' } }])); near(boxes(e).i.w, b.a.w);
+});
+
+test('images', () => {
+  const e = engine(), id = '0123456789abcdef0123456789abcdef';
+  ok(apply(e, [create({ type: 'frame', id: 'f', image: id, gradient: '180 #00000000 #000000' }), create({ type: 'ellipse', id: 'o', parent: 'f', image: id, fit: 'contain', fill: '' })]));
+  assert.deepEqual([boxes(e).f.image, boxes(e).f.fit, boxes(e).o.fit], [id, 'cover', 'contain']);
+  const { html } = ok(e.call({ cmd: 'export_html', id: 'f' }));
+  assert.ok(html.includes(`background:linear-gradient(180deg,#00000000 0%,#000000 100%),var(--img-${id},none) center/cover no-repeat,linear-gradient(#ffffff,#ffffff);`), html);
+  assert.ok(html.includes(`background:var(--img-${id},none) center/contain no-repeat;`), html);
+  for (const v of ['x', id.toUpperCase(), `${id}0`, 'http://a.example/b.png', `${id.slice(1)})`]) bad(apply(e, [{ op: 'update', id: 'f', set: { image: v } }]), 'bad_value');
+  bad(apply(e, [{ op: 'update', id: 'f', set: { fit: 'fill' } }]), 'bad_value'); bad(apply(e, [create({ type: 'text', image: id })]), 'bad_value');
+  ok(apply(e, [{ op: 'update', id: 'f', set: { image: '' } }])); assert.equal('image' in boxes(e).f, false);
 });
 
 test('a file saved before the newer fields still opens', () => {
@@ -413,7 +425,7 @@ function randomOp(next, ids, frames, tokens) {
       const type = pick(['frame', 'frame', 'rect', 'ellipse', 'text', 'icon']);
       return { op: 'create', ...at, node: { type, parent: parent(), x: next(400) - 100, w: next(300), h: next(300) + 0.25, visible: next(8) > 0, ...(type === 'frame' ? { layout: pick(['none', 'row', 'col']), gap: next(20), justify: pick(['start', 'center', 'end', 'between']) } : {}), ...(type === 'text' ? { text: 'word '.repeat(next(30)) } : {}), ...(type === 'text' && next(2) ? { font: pick(['Inter', 'Lora', 'JetBrains Mono', 'Nope']) } : {}), ...(type === 'icon' ? { icon: pick(['x', 'house', 'nope']) } : {}), ...(next(4) ? {} : { fill: paint() }) } };
     }
-    case 4: case 5: return { op: 'update', id: pick(ids), set: pick([{ x: next(100) }, { layout: pick(['none', 'row', 'col']) }, { sizeW: pick(['fill', 'hug', 'fixed']) }, { sizeH: pick(['fill', 'hug', 'fixed']), h: next(90) }, { name: `n${next(9)}`, stroke: paint() }, { gradient: next(3) ? `${next(360)} ${paint()} ${paint()}@${next(120)}` : '' }, { shadow: next(3) ? `0 ${next(20)} ${next(40)} ${paint()}` : '' }]) };
+    case 4: case 5: return { op: 'update', id: pick(ids), set: pick([{ x: next(100) }, { layout: pick(['none', 'row', 'col']) }, { sizeW: pick(['fill', 'hug', 'fixed']) }, { sizeH: pick(['fill', 'hug', 'fixed']), h: next(90) }, { name: `n${next(9)}`, stroke: paint() }, { image: next(2) ? 'ab'.repeat(16) : '', fit: pick(['cover', 'contain']) }, { gradient: next(3) ? `${next(360)} ${paint()} ${paint()}@${next(120)}` : '' }, { shadow: next(3) ? `0 ${next(20)} ${next(40)} ${paint()}` : '' }]) };
     case 6: case 7: return { op: 'move', id: pick(ids), parent: parent(), ...at };
     case 8: return next(2) ? { op: 'delete', id: pick(ids) } : { op: 'duplicate', id: pick(ids), dx: 10 };
     default: return next(3) ? { op: 'token_set', name: `t${next(6)}`, value: `#${String(next(1e6)).padStart(6, '0')}` } : { op: 'token_delete', name: `t${next(6)}` };

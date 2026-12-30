@@ -1,7 +1,7 @@
 // Export a frame: preview without permissions, copy and download.
 import { state, doc, cmd, notify, fail, pathOf } from './store.js';
 import { el } from './dom.js';
-import { embed, readFont } from './fonts.js';
+import { embed, readFile } from './fonts.js';
 
 /** Frame to export: the selected one, the one that holds the selection, or the only one there is. */
 export function exportable() {
@@ -21,7 +21,7 @@ export async function openExport() {
   const r = await cmd({ cmd: 'export_html', target: state.view, id });
   if (!r.ok) return fail(r.error);
   const bare = r.html;
-  try { r.html = await embed(bare, readFont); } catch { notify('No se pudieron incluir las fuentes: se verá en Arial.'); }
+  try { r.html = await embed(bare, readFile); } catch { notify('No se pudieron incluir las fuentes y las imágenes.'); }
 
   const frame = el('iframe', { sandbox: '', title: `Vista previa de ${node.name}` });
   frame.srcdoc = r.html;

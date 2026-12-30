@@ -198,7 +198,7 @@ function thread() {
 const spanish = (s = '') => s.replace(/^(\d+) nodes?(?=$|:)/, (_, n) => plural(+n, 'capa', 'capas')).replace(/^(\S+) into the page$/, '$1 a la página').replace(/^(\S+) into (\S+)$/, '$1 a $2');
 const VERB = {
   get_document: 'Lee el documento', get_selection: 'Lee la selección', create_nodes: 'Crea', update_nodes: 'Cambia', move_node: 'Mueve',
-  delete_nodes: 'Quita', duplicate_node: 'Duplica', set_tokens: 'Ajusta tokens', inspect_layout: 'Comprueba el resultado', view_design: 'Mira el diseño', export_html: 'Exporta',
+  delete_nodes: 'Quita', duplicate_node: 'Duplica', set_tokens: 'Ajusta tokens', inspect_layout: 'Comprueba el resultado', view_design: 'Mira el diseño', list_images: 'Mira tus imágenes', export_html: 'Exporta',
 };
 function entry(it, i) {
   const who = { user: 'Tú', text: talk(shownTalk).provider || 'Agente' }[it.k];

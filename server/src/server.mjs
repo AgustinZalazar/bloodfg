@@ -11,6 +11,7 @@ import { contentType, resolveStatic } from './static.mjs';
 import { AgentManager } from './agents.mjs';
 import { loadAdapters } from './adapters.mjs';
 import { LivePreview } from './live.mjs';
+import { Assets, MAX_IMAGE, sheet } from './assets.mjs';
 import { DesignRenderer, RenderError } from './render.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -54,7 +55,8 @@ export async function startServer(o = {}) {
   });
   const store = new Store(dataDir, engine);
   store.open();
-  const renderer = new DesignRenderer(webDir);
+  const assets = new Assets(dataDir);
+  const renderer = new DesignRenderer(webDir, id => assets.read(id));
   const live = new LivePreview(engine, createEngine, (target, rev) => broadcast({ t: 'changed', target, rev }));
 
   function sendDrafts() {
@@ -127,6 +129,12 @@ export async function startServer(o = {}) {
       const url = (req.url ?? '/').split('?')[0];
       if (req.method === 'POST') return await post(req, url, json);
       if (req.method !== 'GET' && req.method !== 'HEAD') return json(405, fail('bad_request', 'Method not allowed.'));
+      if (url.startsWith('/assets/')) {
+        const image = goodCookie(req) ? assets.read(url.slice(8)) : null;
+        if (!image) return json(404, fail('not_found', 'Not found.'));
+        res.writeHead(200, { 'content-type': image.type, 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'same-origin', 'content-security-policy': "default-src 'none'; sandbox" });
+        return res.end(req.method === 'HEAD' ? undefined : image.body);
+      }
       const file = resolveStatic(webDir, url);
       if (!file) return json(404, fail('not_found', 'Not found.'));
       const body = fs.readFileSync(file);
@@ -163,6 +171,8 @@ export async function startServer(o = {}) {
       if (draft) {
         const field = Object.hasOwn(AGENT_COMMANDS, body?.cmd) ? AGENT_COMMANDS[body.cmd] : null;
         if (!field) return json(403, fail('forbidden', `An agent session may only use: ${Object.keys(AGENT_COMMANDS).join(', ')}.`));
+        const lost = body.cmd === 'apply' && Array.isArray(body.ops) && body.ops.map((/** @type {any} */ op) => op?.node?.image ?? op?.set?.image).find((/** @type {any} */ i) => typeof i === 'string' && i && !assets.has(i));
+        if (lost) return json(200, fail('bad_value', `There is no image "${lost.slice(0, 40)}". Use an id that list_images returns, or "" for none.`));
         if (body[field] !== draft) return json(403, fail('forbidden', `This session may only work on draft "${draft}": set "${field}" to it.`));
       }
       const { res, notify } = run(body);
@@ -181,6 +191,22 @@ export async function startServer(o = {}) {
         if (!(e instanceof RenderError)) console.error(e);
         return json(200, fail('no_picture', e instanceof RenderError ? e.message : 'The picture could not be drawn. Rely on inspect_layout instead.'));
       }
+    }
+    // The person adds a picture (the body is the file), or an AI asks which ones there are.
+    if (url === '/api/images') {
+      if (!draft) {
+        const name = String(req.headers['x-name'] ?? '');
+        let text = '';
+        try { text = decodeURIComponent(name); } catch { /* no name */ }
+        return json(200, assets.add(await readBody(req, MAX_IMAGE), text));
+      }
+      const images = assets.list().slice(-24);
+      let picture = '';
+      if (images.length) {
+        const { nodes, res } = sheet(images);
+        try { picture = (await renderer.render(nodes, res))[0].png; } catch (e) { if (!(e instanceof RenderError)) console.error(e); }
+      }
+      return json(200, { ok: true, images: images.map(({ id, name, w, h }) => ({ id, name, w, h })), picture });
     }
     // Used by `npm run mcp-config`: a draft and a token for an AI the user connects by hand.
     if (url === '/api/mcp-session' && !draft) {
@@ -243,6 +269,7 @@ export async function startServer(o = {}) {
     hasDraft: id => engine.call({ cmd: 'draft_list' }).drafts?.some((/** @type {any} */ d) => d.id === id) ?? false,
     newDraft: label => { const { res, notify } = run({ cmd: 'draft_new', id: newDraftId(), label }); notify(); return res; },
     emit: (run, draft, ev) => broadcast({ t: 'agent', run, draft, ev }),
+    imageCount: () => assets.list().length,
     isEmpty: draft => engine.call({ cmd: 'doc', target: draft }).nodes?.length === 0,
     live,
   });
@@ -279,7 +306,7 @@ function same(a, b) {
 }
 
 /** @param {http.IncomingMessage} req @param {number} max */
-async function readJson(req, max) {
+async function readBody(req, max) {
   const chunks = [];
   let size = 0;
   for await (const c of req) {
@@ -287,5 +314,11 @@ async function readJson(req, max) {
     if (size > max) throw Object.assign(new Error(`The request is larger than ${max} bytes.`), { status: 413 });
     chunks.push(c);
   }
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw Object.assign(new Error('The body is not valid JSON.'), { status: 400 }); }
+  return Buffer.concat(chunks);
+}
+
+/** @param {http.IncomingMessage} req @param {number} max */
+async function readJson(req, max) {
+  const body = await readBody(req, max);
+  try { return JSON.parse(body.toString('utf8')); } catch { throw Object.assign(new Error('The body is not valid JSON.'), { status: 400 }); }
 }

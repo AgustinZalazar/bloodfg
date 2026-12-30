@@ -173,6 +173,9 @@ priv fn check_paint(t: Tree, key: str, p: str) fails { Fault } {
 priv fn check_node(t: Tree, n: Node, parent: u32, set_w: bool, set_h: bool) fails { Fault } {
     check_paint(t, "fill", n.fill)?
     check_paint(t, "stroke", n.stroke)?
+    if n.image != "" && (n.kind == Kind.Text || n.kind == Kind.Icon) {
+        fail fault("bad_value", "`image` is for frames, rects and ellipses; this node is of type ${n.kind.text()}")
+    }
     if n.gradient != "" || n.shadow != "" {
         for p in n.paints() { check_paint(t, "gradient or shadow", p)? }
         if n.kind == Kind.Text || n.kind == Kind.Icon {

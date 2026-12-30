@@ -16,7 +16,7 @@ const TIMEOUT_MS = 20_000;
 /** Limits of one picture: an AI does not see more than this anyway. */
 const MAX_W = 1400, MAX_H = 1500, MAX_TILES = 3, MAX_SCALE = 2;
 const MAX_BYTES = 3_500_000;
-const CSP = "default-src 'none'; script-src 'self'; font-src 'self'; img-src blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'";
+const CSP = "default-src 'none'; script-src 'self'; font-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'";
 const HTML = '<!doctype html><meta charset="utf-8"><title>bloodfg</title><script type="module" src="/page.js"></script>';
 const SCRIPT = `import { state } from '/js/store.js';
 import { Renderer } from '/js/render.js';
@@ -67,9 +67,10 @@ export function tilesFor(b) {
 }
 
 export class DesignRenderer {
-  /** @param {string} webDir */
-  constructor(webDir) {
+  /** @param {string} webDir @param {(id: string) => { type: string, body: Buffer } | null} [image] reads a picture of the document */
+  constructor(webDir, image = () => null) {
     this.webDir = webDir;
+    this.image = image;
     /** @type {Promise<Page> | null} */
     this.page = null;
     /** One picture at a time. @type {Promise<any>} */
@@ -100,7 +101,7 @@ export class DesignRenderer {
     if (!(box.w >= 1 && box.h >= 1)) throw new RenderError(`"${id}" has no size (${box.w}x${box.h}). Fix its size first.`);
     clearTimeout(this.idle);
     try {
-      this.page ??= Page.open(this.webDir);
+      this.page ??= Page.open(this.webDir, this.image);
       const page = await this.page;
       let tiles = tilesFor(box);
       for (let round = 0; ; round++) {
@@ -130,18 +131,19 @@ export class DesignRenderer {
 }
 
 class Page {
-  /** @param {string} webDir */
-  static async open(webDir) {
+  /** @param {string} webDir @param {DesignRenderer['image']} image */
+  static async open(webDir, image) {
     const exe = findBrowser();
     if (!exe) throw new RenderError('No picture: neither Chrome nor Edge was found on this computer. Rely on inspect_layout instead and do not call view_design again.');
-    const page = new Page(exe, webDir);
+    const page = new Page(exe, webDir, image);
     try { await page.start(); } catch (e) { await page.close(); throw e; }
     return page;
   }
 
-  /** @param {string} exe @param {string} webDir */
-  constructor(exe, webDir) {
+  /** @param {string} exe @param {string} webDir @param {DesignRenderer['image']} image */
+  constructor(exe, webDir, image) {
     this.webDir = webDir;
+    this.image = image;
     this.profile = fs.mkdtempSync(path.join(os.tmpdir(), 'bloodfg-view-'));
     // A pipe instead of a debugging port: no other program can reach this browser.
     this.child = spawn(exe, [
@@ -211,7 +213,8 @@ class Page {
     const { url, method } = p.request;
     const at = url.startsWith(`${ORIGIN}/`) && method === 'GET' ? url.slice(ORIGIN.length) : '';
     const file = /^\/(js|fonts)\/[\w./-]+$/.test(at) ? resolveStatic(this.webDir, at) : null;
-    (at === '/' ? ok('text/html', HTML) : at === '/page.js' ? ok('text/javascript', SCRIPT) : file ? ok(contentType(file), fs.readFileSync(file))
+    const picture = at.startsWith('/assets/') ? this.image(at.slice(8)) : null;
+    (picture ? ok(picture.type, picture.body) : at === '/' ? ok('text/html', HTML) : at === '/page.js' ? ok('text/javascript', SCRIPT) : file ? ok(contentType(file), fs.readFileSync(file))
       : this.send('Fetch.failRequest', { requestId: p.requestId, errorReason: 'BlockedByClient' })).catch(() => {});
   }
 

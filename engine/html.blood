@@ -156,8 +156,11 @@ priv fn put_rule(t: Tree, all: Vec<Box>, i: u64, mut css: std.bytes.Bytes) {
         css.push_str(if b.size_w == Size.Hug { "white-space:pre;" } else { "white-space:pre-wrap;overflow-wrap:anywhere;" })
     } else if n.kind == Kind.Icon {
         css.push_str("color:${if paint == "" { "transparent" } else { paint }};stroke-width:${num(n.stroke_w)};")
-    } else if n.gradient != "" {
-        css.push_str("background:${gradient_css(n)}${if paint == "" { "" } else { ",linear-gradient($paint,$paint)" }};")
+    } else if n.gradient != "" || n.image != "" {
+        // The first layer is on top. The page that uses this gives a value to each --img-<id>.
+        let picture = if n.image == "" { "" } else { "var(--img-${n.image},none) center/${n.fit()} no-repeat" }
+        let both = if n.gradient != "" && picture != "" { "," } else { "" }
+        css.push_str("background:${gradient_css(n)}$both$picture${if paint == "" { "" } else { ",linear-gradient($paint,$paint)" }};")
     } else if paint != "" {
         css.push_str("background:$paint;")
     } else {

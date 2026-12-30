@@ -11,10 +11,12 @@ import { ROOT } from '../../server/src/server.mjs';
 import { EngineHost, loadWasmEngine } from '../../server/src/engine.mjs';
 import { DesignRenderer, findBrowser } from '../../server/src/render.mjs';
 import { FONTS, embed } from '../js/fonts.js';
-import { decode } from '../../server/test/png.mjs';
+import { decode, encode } from '../../server/test/png.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bloodfg-parity-')), web = path.join(ROOT, 'web');
-const renderer = new DesignRenderer(web), create = await loadWasmEngine(path.join(ROOT, 'engine/dist/engine.wasm'));
+const PICTURE = 'c'.repeat(32), picture = encode(300, 200, (x, y) => (Math.hypot(x - 150, y - 100) < 60 ? [240, 200, 40] : [x * 0.8, 90, y])); // a disc on a soft background
+const read = async f => (f.startsWith('/assets/') ? { type: 'image/png', base64: picture.toString('base64') } : { type: 'font/woff2', base64: fs.readFileSync(path.join(web, f)).toString('base64') });
+const renderer = new DesignRenderer(web, id => (id === PICTURE ? { type: 'image/png', body: picture } : null)), create = await loadWasmEngine(path.join(ROOT, 'engine/dist/engine.wasm'));
 const keep = process.env.PARITY_OUT; // a folder to look at the pictures
 test.after(async () => { await renderer.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }); });
 
@@ -30,7 +32,7 @@ async function compare(name, nodes, tokens = {}, drift = 0) {
   const r = engine.call({ cmd: 'apply', ops });
   assert.ok(r.ok, r.error?.message);
   const doc = engine.call({ cmd: 'doc' }), res = engine.call({ cmd: 'resolve' }), html = path.join(dir, `${name}.html`), shot = path.join(dir, `${name}.png`);
-  fs.writeFileSync(html, await embed(engine.call({ cmd: 'export_html', id: 'root' }).html, async f => fs.readFileSync(path.join(web, f)).toString('base64')));
+  fs.writeFileSync(html, await embed(engine.call({ cmd: 'export_html', id: 'root' }).html, read));
   const [[canvas]] = await Promise.all([renderer.render(doc.nodes, res.nodes, 'root'), new Promise((ok, bad) => execFile(findBrowser(), [
     '--headless=new', '--no-first-run', '--hide-scrollbars', '--disable-lcd-text', '--force-device-scale-factor=2', `--user-data-dir=${path.join(dir, `profile-${name}`)}`, `--window-size=${W},${H}`, `--screenshot=${shot}`, pathToFileURL(html).href,
   ], { timeout: 30_000 }, e => (e && !fs.existsSync(shot) ? bad(e) : ok())))]);
@@ -73,6 +75,12 @@ same('shadows', [
   { id: 'clip', type: 'frame', x: 260, y: 220, w: 160, h: 120, radius: 20, fill: '#ddeeff' }, { type: 'rect', parent: 'clip', x: 30, y: 30, w: 100, h: 70, fill: '#ffffff', shadow: '0 10 40 10 #000000aa' },
   { type: 'rect', x: 480, y: 220, w: 160, h: 100, radius: 8, fill: '#ffffff80', opacity: 0.6, shadow: '20 20 10 0 #000000' }, { type: 'rect', x: 40, y: 400, w: 600, h: 20, radius: 10, fill: '#ffffff', shadow: '0 30 30 -10 #00000099' },
 ]);
+
+same('images', [
+  { type: 'rect', x: 20, y: 20, w: 300, h: 200, image: PICTURE }, { type: 'rect', x: 340, y: 20, w: 120, h: 200, radius: 24, image: PICTURE, stroke: '#222222', strokeW: 4 },
+  { type: 'ellipse', x: 480, y: 20, w: 200, h: 200, image: PICTURE, opacity: 0.6 }, { type: 'rect', x: 20, y: 240, w: 200, h: 240, image: PICTURE, fit: 'contain', fill: '#ccddee', radius: 12 },
+  { type: 'frame', x: 240, y: 240, w: 440, h: 240, radius: 30, image: PICTURE, gradient: '180 #00000000 #000000cc', shadow: '0 8 20 0 #00000066' },
+], {}, 0.002);
 
 const SAMPLE = 'Office fjord -> != 12:30 Ñandú “Łódź” café';
 same('fonts', FONTS.flatMap(({ name }, i) => [

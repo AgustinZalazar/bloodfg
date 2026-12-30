@@ -138,8 +138,12 @@ pub fn Node.paints(n: Node) -> Vec<str> {
     out
 }
 
-/// `gradient` and `shadow` of a resolved node, with tokens replaced. Left out when there is none.
+/// `gradient`, `shadow` and `image` of a resolved node, with tokens replaced. Left out when there is none.
 pub fn put_effects(t: Tree, n: Node, mut o: std.bytes.Bytes) {
+    if n.image != "" {
+        put_str(mut o, "image", n.image)
+        put_str(mut o, "fit", n.fit())
+    }
     if n.gradient != "" {
         try {
             let g = read_gradient(n.gradient)?
