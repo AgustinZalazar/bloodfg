@@ -153,14 +153,12 @@ test('the trash gives a project back whole, and only what is in it can be erased
   const before = work.use(id).ask({ cmd: 'doc' });
   assert.equal(work.manage({ cmd: 'erase', id }).error.code, 'bad_request');
   work.use(id).change({ cmd: 'draft_new', id: 'd1', label: 'x' });
-  const no = work.manage({ cmd: 'trash', id });
-  assert.equal(no.error.code, 'drafts_open'); assert.match(no.error.message, /1 open draft/); assert.ok(work.rooms.has(id));
-  assert.equal(work.manage({ cmd: 'trash', id, drafts: 1 }).ok, true);
+  assert.equal(work.manage({ cmd: 'trash', id }).ok, true);
   assert.equal(work.rooms.has(id), false); assert.throws(() => work.use(id), { code: 'project_trashed' });
   const later = start(t, dir);
   assert.ok(later.disk.get(id).trashed > 0, 'it is still there after a restart');
   assert.equal(later.manage({ cmd: 'restore', id }).project.trashed, 0);
-  assert.deepEqual(later.use(id).ask({ cmd: 'doc' }).nodes, before.nodes); assert.equal(text(home, 'document.json'), OLD);
+  assert.deepEqual(later.use(id).ask({ cmd: 'doc' }).nodes, before.nodes); assert.deepEqual(later.use(id).openDrafts().map(d => d.id), ['d1'], 'with its draft'); assert.equal(text(home, 'document.json'), OLD);
   later.manage({ cmd: 'trash', id });
   assert.equal(later.manage({ cmd: 'erase', id }).ok, true); assert.equal(fs.existsSync(home), false);
   assert.equal(later.manage({ cmd: 'restore', id }).error.code, 'unknown_project');

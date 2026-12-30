@@ -105,8 +105,8 @@ test('an engine crash is reported and main recovers', async t => {
   assert.equal((await c.cmd({ cmd: 'trap' })).error.code, 'engine_crash');
   assert.match((await other.until(m => m.t === 'error')).error.message, /restarted from the last save/);
   assert.deepEqual((await c.cmd({ cmd: 'doc' })).nodes.map(n => n.id), ['safe']);
-  assert.deepEqual((await c.cmd({ cmd: 'draft_list' })).drafts, []);
-  assert.equal((await bearer(app, s.token, { cmd: 'doc', target: s.draft })).status, 401);
+  assert.deepEqual((await c.cmd({ cmd: 'draft_list' })).drafts.map(d => d.id), [s.draft], 'drafts too');
+  assert.equal((await bearer(app, s.token, { cmd: 'doc', target: s.draft })).status, 200, 'an AI connected by hand goes on');
 });
 
 test('bad messages get an answer', async t => {

@@ -88,7 +88,7 @@ An instance is made of ordinary nodes with ids of their own, so layout, drawing,
 | `{"cmd":"doc","target"}` | `rev`, `nodes` (raw nodes, parents before children, siblings in z-order bottom to top), `tokens` |
 | `{"cmd":"resolve","target"}` | `rev`, `nodes`: visible nodes in paint order, see below |
 | `{"cmd":"undo"}` / `{"cmd":"redo"}` | `rev`, `done` (bool), `label`. Main only |
-| `{"cmd":"draft_new","id","label"}` | `id`. Copy of main |
+| `{"cmd":"draft_new","id","label","file"?}` | `id`. Copy of main, or of `file` (what `save` returned when the draft was first made) |
 | `{"cmd":"draft_list"}` | `drafts: [{id,label,baseRev,ops}]` (`ops` = count) |
 | `{"cmd":"draft_diff","id"}` | `added`, `removed`, `changed` (arrays of node ids, against current main). Inner layers of an instance whose only change is the link are left out |
 | `{"cmd":"draft_accept","id"}` | `rev`. Replays the draft's ops on main as one undo step; `conflict` changes nothing and keeps the draft |
@@ -134,6 +134,7 @@ A project has its own document, tokens, images, undo history, drafts and AI conv
 |---|---|
 | `document.json` | main: what `save` returns (atomic write, debounced, flushed on exit) |
 | `assets/` | its images |
+| `drafts/` | each open draft: `<key>.json` `{"version":1,"id","label","at","base"}`, with the document it started from, and `<key>.jsonl`, to which every `{"ops"}` and `{"talk"}` is added (`server/src/drafts.mjs`) |
 | `project.json` | `{"version":1,"name","created","trashed"?,"from"?}`, or `{"erasing":true}`. `trashed` = when it went to the trash. `from` = hash of the old single document it was made of |
 | `thumb-<key>.webp` | thumbnail; `key` changes with every save of the document |
 
@@ -141,7 +142,7 @@ A project has its own document, tokens, images, undo history, drafts and AI conv
 - A new project is written in `.new-<id>` and renamed when it is whole. Leftovers are removed at the next start.
 - Deleting is a mark, `trashed`. Only a project with that mark can be erased; an erase that is interrupted goes on at the next start.
 - A document that cannot be read is left alone: that project answers `project_damaged` and the others work.
-- `server/src/workspace.mjs` opens a project when it is needed and closes it after 30 minutes without pages, runs, unsaved changes or drafts. Undo history, drafts and conversations live in memory and end then, or when the server stops.
+- `server/src/workspace.mjs` opens a project when it is needed and closes it after 30 minutes without pages, runs, unsaved changes or agent sessions. Undo history lives in memory and ends then, or when the server stops. Drafts and what was said in them open again with the project: the same ops on the same base give the same draft. The files of an accepted draft are deleted once main is saved. A run that was going on ends as an error. A draft that cannot be opened stays on disk and is not shown.
 - First start with data of the version without projects (`server/src/migrate.mjs`): `data/document.json` and `data/assets` are copied to a project, and then renamed to `document.backup.json` and `assets.backup`. While `document.json` is there, the work is not finished and the next start goes on.
 
 Sending screens (top-level nodes) to another project is in one file, `server/src/transfer.mjs`. It copies every field without knowing them: `$token` and image ids are recognized in any string at any depth, except in the fields that hold free text or names (`FREE`), and `REFS` lists the fields with the id of another node. The components that the screens use and that stay outside are copied beside them, a variant with its whole set; the same component already there (same ids and content) is used instead. When moving, a component that other screens use stays if it is a screen by itself; if it is inside a screen that leaves, its instances in the origin are detached. A token whose name is taken by another color is renamed (`primary-2`), and so is a node id. The destination is saved to disk before anything leaves the origin; leaving is one undo step.
@@ -191,13 +192,13 @@ Requests about projects. The ones that return a project return `{"ok":true,"proj
 |---|---|
 | `{"cmd":"list"}` | `projects`, the last changed first, with the trashed ones |
 | `{"cmd":"create","name"}`, `{"cmd":"rename","id","name"}`, `{"cmd":"duplicate","id"}` | `project` |
-| `{"cmd":"trash","id","drafts"?}` | `project`. With open drafts, `drafts_open` unless `drafts` says how many are lost |
+| `{"cmd":"trash","id"}` | `project`. Stops its AIs; its drafts stay with it |
 | `{"cmd":"restore","id"}` | `project` |
 | `{"cmd":"erase","id"}` | nothing more. Only from the trash; deletes the files |
 | `{"cmd":"look","id"}` | `nodes`, `tokens`, `res` (resolved), `key`, `screens: [{"id","name","type","group"}]`; screens that share tokens or images have the same `group`. Does not open the project |
 | `{"cmd":"transfer","from","nodes":[ids],"to"?,"name"?,"move"?}` | `project` (the destination: `to`, or a new one called `name`), `nodes` (ids there), `renamed` (tokens), `layers`, `components` (that came along), `kept` (screens that stayed because they are components in use), `detached` (instances of the origin), `moved` (false if they stayed in the origin) |
 
-Codes of the server: `unknown_project`, `project_trashed`, `project_damaged`, `drafts_open`, `not_saved` (the destination could not be written; nothing was moved), `forbidden`, `unauthorized`, `not_found`, `internal`, `engine_crash`, and the ones of the engine.
+Codes of the server: `unknown_project`, `project_trashed`, `project_damaged`, `not_saved` (the destination could not be written; nothing was moved), `forbidden`, `unauthorized`, `not_found`, `internal`, `engine_crash`, and the ones of the engine.
 
 ## 5. AI through the user's subscription
 

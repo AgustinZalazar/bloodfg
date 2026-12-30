@@ -32,7 +32,7 @@ Cada proyecto tiene su documento, sus colores, sus imágenes, sus borradores y s
 - **Papelera:** nada se borra del disco hasta que lo eliminas también de ella.
 - **Si vienes de la versión de un solo documento:** se convierte en tu primer proyecto al abrir. El archivo anterior queda en `data/document.backup.json`.
 
-Los borradores y el historial de deshacer viven en memoria: se pierden al cerrar bloodfg.
+Los borradores y lo hablado con la IA en cada uno se guardan y siguen ahí al volver a abrir. El historial de deshacer no: se pierde al cerrar bloodfg.
 
 ## IAs
 

@@ -425,8 +425,9 @@ const groups = {
     await arrive(`state.drafts.length && (S.setView('${draft}'), document.querySelector('.log')?.textContent.includes('lento'))`, 'the conversation is back');
     await p.until(`state.view === '${draft}' && doc()`, 'the draft'); const steps = await p.js('return doc().nodes.length'); await p.until(`doc().nodes.length > ${steps}`, 'and it goes on'); await p.shot('talk-back');
     await p.button('Detener', '#agent'); await p.until('!state.talks.get(state.view)?.run', 'stopped');
-    // the trash: it says what is lost, gives back, and erases only after asking again
-    await p.js("location.href = '/'"); await start(); await option('Casa <b>Pepe</b>', 'Mover a la papelera'); await said('Se perderá el borrador', 'dialog'); await p.shot('trash-ask');
+    await p.send('Page.reload'); await arrive(`state.drafts.length && (S.setView('${draft}'), document.querySelector('.log')?.textContent.includes('lento'))`, 'an ended conversation is back too');
+    // the trash: it says what happens, gives back, and erases only after asking again
+    await p.js("location.href = '/'"); await start(); await option('Casa <b>Pepe</b>', 'Mover a la papelera'); await said('con sus borradores', 'dialog'); await p.shot('trash-ask');
     await p.button('Cancelar', 'dialog'); assert.equal((await names()).length, 2);
     await option('Casa <b>Pepe</b>', 'Duplicar'); await p.until("document.querySelectorAll('#grid .project').length === 3", 'duplicated');
     await option('Casa <b>Pepe</b> (copia)', 'Mover a la papelera'); await p.button('Mover', 'dialog'); await p.until("document.querySelectorAll('#grid .project').length === 2");

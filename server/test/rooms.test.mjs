@@ -78,7 +78,7 @@ test('a session works in its project and draft, and nowhere else', async t => {
   const list = await fetch(app.url + '/api/images?p=' + b, { method: 'POST', headers: { authorization: 'Bearer ' + s.token } }).then(r => r.json());
   assert.deepEqual(list.images, []);
   for (const p of ['/api/projects', '/api/mcp-session', '/api/thumb?p=' + a]) assert.equal((await fetch(app.url + p, { method: 'POST', headers: { authorization: 'Bearer ' + s.token }, body: '{"cmd":"list"}' })).status, 404, p);
-  await inA.manage({ cmd: 'trash', id: a, drafts: 1 });
+  await inA.manage({ cmd: 'trash', id: a });
   assert.equal((await bearer(app, s.token, { cmd: 'doc', target: s.draft })).status, 401, 'it ends when its project goes to the trash');
 });
 
@@ -98,7 +98,7 @@ test('mcp-config chooses the project by name or id, and lists them if it cannot'
   for (const r of [byName, byId]) {
     assert.equal(r.code, 0, r.err);
     assert.equal((await bearer(app, env(r).BLOODFG_TOKEN, frame('ext', env(r).BLOODFG_DRAFT))).ok, true);
-    assert.ok(app.work.rooms.get(b).drafts().some(d => d.id === env(r).BLOODFG_DRAFT));
+    assert.ok(app.work.rooms.get(b).openDrafts().some(d => d.id === env(r).BLOODFG_DRAFT));
   }
   await home.manage({ cmd: 'create', name: 'B' });
   assert.match((await run('B')).err, /There are 2 projects called "B"/);
@@ -152,7 +152,7 @@ test('the CLI that is ready before a request only serves the project it was star
   // It ends with its project.
   await inB.send({ t: 'agent_warm', provider: 'keeper' });
   await until(() => app.work.rooms.get(b).agents.spare?.conv.worker, 'ready in B');
-  await inB.manage({ cmd: 'trash', id: b, drafts: 1 });
+  await inB.manage({ cmd: 'trash', id: b });
   assert.ok(await gone([other.pid]));
   assert.equal(app.work.session(other.env.BLOODFG_TOKEN), null);
   assert.ok(alive(mine.pid), 'the other project keeps its own');
@@ -179,7 +179,7 @@ test('an engine that breaks only takes its project with it', async t => {
   assert.ok(app.url);
 });
 
-test('a project that nobody uses is closed, saved; one with drafts, a run or a page is not', async t => {
+test('a project that nobody uses is closed, saved with its drafts; one with a run or a page is not', async t => {
   const { app, a, b, inA, inB } = await two(t, { closeMs: 250, adapters: [adapter] }), { rooms } = app.work;
   await inA.cmd(frame('kept'));
   await wait(700);
@@ -195,14 +195,14 @@ test('a project that nobody uses is closed, saved; one with drafts, a run or a p
   await back.until(m => m.ev?.k === 'text');
   inB.ws.terminate(); back.ws.terminate();
   await wait(900);
-  assert.ok(rooms.has(b), 'a draft would be lost');
+  assert.ok(!rooms.has(b), 'its draft is on the disk'); assert.equal(app.work.view(app.work.disk.get(b)).drafts, 1, 'and it is counted there');
   assert.ok(rooms.has(a), 'an AI is working');
   const again = await client(t, app, a);
   await again.send({ t: 'agent_stop', run: r.run });
   await again.ended(r.run);
   await again.cmd({ cmd: 'draft_discard', id: r.draft });
   (await client(t, app, b)).ws.terminate();
-  const last = await client(t, app, b);
+  const last = await client(t, app, b); assert.deepEqual((await last.cmd({ cmd: 'draft_list' })).drafts.map(d => d.id), ['d']);
   await last.cmd({ cmd: 'draft_discard', id: 'd' });
   last.ws.terminate(); again.ws.terminate();
   await until(() => !rooms.size, 'both closed');
@@ -212,8 +212,7 @@ test('the start screen hears what happens, and a trashed project tells its pages
   const { home, b, inB } = await two(t);
   await inB.cmd({ cmd: 'draft_new', id: 'd', label: 'x' });
   await home.until(m => m.t === 'project' && m.id === b && m.project.drafts === 1);
-  assert.equal((await home.manage({ cmd: 'trash', id: b })).error.code, 'drafts_open');
-  assert.equal((await home.manage({ cmd: 'trash', id: b, drafts: 1 })).ok, true);
+  assert.equal((await home.manage({ cmd: 'trash', id: b })).ok, true);
   await inB.until(m => m.t === 'project' && m.id === b && m.project.trashed > 0);
   assert.equal((await inB.cmd(frame('late'))).error.code, 'project_trashed');
   await home.manage({ cmd: 'rename', id: b, name: 'Otro' });

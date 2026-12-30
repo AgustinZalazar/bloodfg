@@ -3,6 +3,7 @@
 import crypto from 'node:crypto';
 import { EngineHost, fail } from './engine.mjs';
 import { Store } from './store.mjs';
+import { DraftFiles } from './drafts.mjs';
 import { Assets } from './assets.mjs';
 import { LivePreview } from './live.mjs';
 import { AgentManager } from './agents.mjs';
@@ -37,24 +38,30 @@ export class Project {
     this.engine = new EngineHost(shared.createEngine, message => {
       if (!ready) return; // opening the saved document: open() throws
       console.error(`Project ${id}: ${message}`);
-      this.sessions.clear();
-      this.talks.clear();
+      ready = false;
+      this.drafts.open(this.engine);
+      ready = true;
+      const left = new Set(this.openDrafts().map(d => d.id));
+      for (const [token, d] of this.sessions) if (!left.has(d)) this.sessions.delete(token);
+      for (const d of this.talks.keys()) if (!left.has(d)) this.talks.delete(d);
       this.live.forgetAll();
-      this.agents.stopAll('The engine crashed and the draft was lost.');
+      this.agents.stopAll('The engine failed and was restarted. The draft is as it was before the last change.');
       this.send({ t: 'error', error: { code: 'engine_crash', message } });
       this.send({ t: 'changed', target: 'main', rev: this.engine.call({ cmd: 'doc' }).rev ?? 0 });
       this.sendDrafts();
     });
     const dir = projects.path(id);
-    this.store = new Store(dir, this.engine, () => { projects.stat(this.entry); shared.changed(id); });
+    this.drafts = new DraftFiles(dir);
+    this.store = new Store(dir, this.engine, () => { this.drafts.saved(); projects.stat(this.entry); shared.changed(id); });
     this.store.open();
+    this.talks = this.drafts.open(this.engine);
     this.assets = new Assets(dir);
     this.live = new LivePreview(this.engine, shared.createEngine, (target, rev) => this.send({ t: 'changed', target, rev }));
     this.agents = new AgentManager({
       pool: shared.pool, timeoutMs: shared.timeoutMs, url: shared.url, idleMs: shared.idleMs, live: this.live,
       openSession: draft => this.newSession(draft),
       closeSession: token => { this.sessions.delete(token); },
-      hasDraft: draft => this.drafts().some(d => d.id === draft),
+      hasDraft: draft => this.openDrafts().some(d => d.id === draft),
       draftId: newDraftId,
       newDraft: (draft, label) => { const { res, notify } = this.run({ cmd: 'draft_new', id: draft, label }); notify(); return res; },
       emit: (run, draft, ev) => {
@@ -63,6 +70,7 @@ export class Project {
         if (['start', 'done', 'error'].includes(ev.k)) shared.changed(id);
       },
       imageCount: () => this.assets.list().length,
+      earlier: draft => (this.talks.get(draft) ?? []).flatMap(t => t.prompt ?? []).slice(0, -1),
       describe: (draft, selection, prompt, task) => { const d = this.engine.call({ cmd: 'doc', target: draft }); return d.ok ? describe(d, selection, prompt, task) : ''; },
     });
     ready = true;
@@ -70,15 +78,15 @@ export class Project {
 
   get name() { return this.entry.name; }
   /** @returns {any[]} */
-  drafts() { return this.engine.call({ cmd: 'draft_list' }).drafts ?? []; }
+  openDrafts() { return this.engine.call({ cmd: 'draft_list' }).drafts ?? []; }
   get working() { return this.agents.runs.size + this.agents.starting.size; }
-  /** Closing it now would lose something, or stop someone. */
-  get needed() { return this.working > 0 || this.store.dirtySince > 0 || this.drafts().length > 0; }
+  /** Closing it now would lose something, or stop someone. A session is of an AI that may be thinking. */
+  get needed() { return this.working > 0 || this.store.dirtySince > 0 || this.sessions.size > 0 || this.drafts.unsaved; }
 
   /** @param {any} msg */
   send(msg) { this.shared.send(this.id, msg); }
   sendDrafts() {
-    this.send({ t: 'drafts', drafts: this.drafts() });
+    this.send({ t: 'drafts', drafts: this.openDrafts() });
     this.shared.changed(this.id);
   }
 
@@ -110,6 +118,9 @@ export class Project {
       return { res: fail('bad_request', 'Send a JSON object with a "cmd" string.'), notify() {} };
     }
     const res = this.engine.call(req);
+    // At once and not in `notify`: the next command may change main.
+    if (res.ok && req.cmd === 'draft_new') this.drafts.start(res.id, req.label ?? '', this.ask({ cmd: 'save' }).file);
+    if (res.ok && req.cmd === 'apply' && (req.target ?? 'main') !== 'main' && req.ops.length) this.drafts.add(req.target, { ops: req.ops });
     const main = () => { this.store.touch(); this.send({ t: 'changed', target: 'main', rev: res.rev }); };
     const notify = () => {
       if (!res.ok) return;
@@ -119,13 +130,18 @@ export class Project {
           if (target === 'main') return main();
           this.live.landed(target, req.ops);
           this.send({ t: 'changed', target, rev: res.rev });
-          return this.send({ t: 'drafts', drafts: this.drafts() }); // its op count changed
+          return this.send({ t: 'drafts', drafts: this.openDrafts() }); // its op count changed
         }
         case 'undo': case 'redo': if (res.done) main(); return;
         case 'draft_new': return this.sendDrafts();
-        case 'draft_accept': main(); this.closeDraft(req.id, 'The draft was accepted.'); return this.sendDrafts();
-        case 'draft_discard': this.closeDraft(req.id, 'The draft was discarded.'); return this.sendDrafts();
+        case 'draft_accept':
+          main(); this.closeDraft(req.id, 'The draft was accepted.'); this.drafts.accept(req.id);
+          // Its files go when main has what they hold.
+          try { this.store.flush(); } catch (e) { console.error(`Project ${this.id}: ${/** @type {Error} */ (e).message}`); this.store.touch(); }
+          return this.sendDrafts();
+        case 'draft_discard': this.closeDraft(req.id, 'The draft was discarded.'); this.drafts.discard(req.id); return this.sendDrafts();
         case 'load':
+          for (const id of [...this.drafts.records.keys()]) this.drafts.discard(id);
           main(); this.sessions.clear(); this.talks.clear(); this.live.forgetAll();
           this.agents.stopAll('Another document was loaded.');
           return this.sendDrafts();
@@ -145,7 +161,9 @@ export class Project {
     if (what.ev?.k === 'progress') return;
     const list = this.talks.get(draft) ?? [];
     this.talks.set(draft, list);
-    list.push({ ...what, at: Date.now() });
+    const talk = { ...what, at: Date.now() };
+    list.push(talk);
+    this.drafts.add(draft, { talk });
     if (list.length > MAX_TALK) list.splice(0, list.length - MAX_TALK);
   }
 
@@ -169,6 +187,7 @@ export class Project {
     this.sessions.clear();
     this.live.forgetAll();
     await stopped;
+    this.drafts.close(); // after the runs, which say how they ended
   }
 }
 

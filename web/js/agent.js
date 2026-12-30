@@ -11,7 +11,7 @@ let provider = null, model = '', context = true, busy = false, asking = null;
 let follow = true; // the log sticks to the end unless the person scrolled up
 let shownTalk = null, shownCount = 0;
 
-/** Conversation of a draft. Lives in memory: the server does not keep transcripts. */
+/** Conversation of a draft. The server keeps it with the draft. */
 function talk(draft) {
   if (!state.talks.has(draft)) state.talks.set(draft, { draft, items: [], run: null, provider: null, conflict: null });
   return state.talks.get(draft);

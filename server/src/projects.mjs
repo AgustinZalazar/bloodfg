@@ -207,6 +207,7 @@ function copyProject(from, to) {
   fs.copyFileSync(a, b);
   fs.utimesSync(b, atime, mtime);
   copyFolder(path.join(from, 'assets'), path.join(to, 'assets'));
+  copyFolder(path.join(from, 'drafts'), path.join(to, 'drafts'));
 }
 
 /** Files of one folder, checked. @param {string} from @param {string} to */

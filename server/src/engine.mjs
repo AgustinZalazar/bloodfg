@@ -68,7 +68,7 @@ export class EngineHost {
       const why = e instanceof Error ? e.message : String(e);
       this.recover();
       const message = `The engine crashed on "${String(req?.cmd).slice(0, 40)}" (${why}). ` + (this.raw
-        ? 'It was restarted from the last save; open drafts were lost.'
+        ? 'It was restarted from the last save.'
         : 'It could not be restarted. Restart the bloodfg server; the saved document was not touched.');
       this.onCrash(message);
       return fail('engine_crash', message);

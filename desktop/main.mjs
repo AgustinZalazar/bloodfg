@@ -75,14 +75,13 @@ function openWindow(at = '/') {
   return w;
 }
 
-/** Ends everything in order. Drafts are only in memory, so it asks first. */
+/** Ends everything in order. It asks first if an AI would be stopped. */
 async function leave(now = false, code = 0) {
   if (leaving) return;
-  const drafts = server?.work.disk.list().reduce((n, e) => n + (server?.work.rooms.get(e.id)?.drafts().length ?? 0), 0) ?? 0;
-  if (!now && drafts) {
+  if (!now && [...server?.work.rooms.values() ?? []].some(p => p.working)) {
     const w = current(), ask = {
       type: /** @type {const} */ ('warning'), buttons: ['Cerrar igual', 'Cancelar'], defaultId: 1, cancelId: 1, noLink: true,
-      message: drafts === 1 ? 'Hay un borrador sin aceptar' : `Hay ${drafts} borradores sin aceptar`, detail: 'Los borradores se pierden al cerrar bloodfg. Lo demás ya está guardado.',
+      message: 'La IA está trabajando', detail: 'Si cierras bloodfg se detiene. Lo que ya dibujó queda en su borrador.',
     };
     const { response } = await (w ? dialog.showMessageBox(w, ask) : dialog.showMessageBox(ask));
     if (response || leaving) return;

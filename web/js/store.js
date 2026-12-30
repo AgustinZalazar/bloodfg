@@ -51,9 +51,8 @@ const EXPLAIN = {
   unknown_project: 'Ese proyecto ya no existe.',
   project_trashed: 'Ese proyecto está en la papelera.',
   project_damaged: 'Ese proyecto no se puede abrir.',
-  drafts_open: 'El proyecto tiene borradores abiertos.',
   not_saved: 'No se pudo guardar en el otro proyecto. Aquí no ha cambiado nada.',
-  engine_crash: 'El motor falló y se ha reiniciado. Los borradores se han perdido; el original se ha recuperado.',
+  engine_crash: 'El motor falló y se ha reiniciado. El original y los borradores se han recuperado.',
 };
 export const explain = err => ({
   text: EXPLAIN[err?.code] || 'El servidor no pudo completar la acción.',
@@ -98,9 +97,10 @@ async function hello() {
   loadProjects();
   if (!project) return;
   state.loadError = null;
+  // In this order: what was said is of a draft, and without its draft it would be forgotten.
+  const list = cmd({ cmd: 'draft_list' }).then(r => r.ok && setDrafts(r.drafts));
   send({ t: 'talks' }).then(r => r.ok && emit('talks', r.talks));
-  const [ok, list] = await Promise.all([sync('main', 0, true), cmd({ cmd: 'draft_list' }), loadProviders()]);
-  if (list.ok) setDrafts(list.drafts);
+  const [ok] = await Promise.all([sync('main', 0, true), list, loadProviders()]);
   if (state.view !== 'main') sync(state.view, 0, true);
   if (!ok && state.status === 'online') { state.loadError = mainError || {}; emit('status'); }
 }

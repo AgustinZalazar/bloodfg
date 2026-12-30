@@ -187,6 +187,19 @@ test('undo and redo', () => {
   assert.equal(ok(e.call({ cmd: 'redo' })).done, false);
 });
 
+test('a draft made again from its base and its ops is the same, whatever main is now', () => {
+  const e = engine();
+  ok(apply(e, [create({ type: 'frame', id: 'f', layout: 'row', w: 200, h: 80 }), create({ type: 'text', id: 't', parent: 'f', text: 'a' }), { op: 'component', id: 'f' }, { op: 'token_set', name: 'c', value: '#112233' }]));
+  const base = ok(e.call({ cmd: 'save' })).file, steps = [
+    [create({ type: 'rect', fill: '$c' }), { op: 'instance', component: 'f', x: 300 }, { op: 'duplicate', id: 'f' }], [{ op: 'update', id: 'd_1', set: { w: 33 } }, create({ type: 'text', text: 'z' })]];
+  ok(e.call({ cmd: 'draft_new', id: 'd', label: 'L' })); for (const s of steps) ok(apply(e, s, { target: 'd' }));
+  const was = state(e, 'd'), f = engine();
+  ok(apply(e, [create({ type: 'ellipse', id: 'later' })]));
+  ok(f.call({ cmd: 'load', file: ok(e.call({ cmd: 'save' })).file })); ok(f.call({ cmd: 'draft_new', id: 'd', label: 'L', file: base })); for (const s of steps) ok(apply(f, s, { target: 'd' }));
+  assert.equal(state(f, 'd'), was); ok(e.call({ cmd: 'draft_accept', id: 'd' })); ok(f.call({ cmd: 'draft_accept', id: 'd' })); assert.equal(state(f), state(e));
+  assert.equal(f.call({ cmd: 'draft_new', id: 'x', file: { version: 9 } }).ok, false); assert.deepEqual(ok(f.call({ cmd: 'draft_list' })).drafts, []);
+});
+
 test('drafts: diff, accept as one step, conflict, discard', () => {
   const e = engine();
   ok(apply(e, [create({ type: 'frame', id: 'a' }), create({ type: 'rect', id: 'b', parent: 'a' }), create({ type: 'rect', id: 'c' })]));
