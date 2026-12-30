@@ -19,7 +19,8 @@ jobs:
         include:
           - { os: windows-latest, name: windows, args: --win }
           - { os: ubuntu-24.04, name: linux, args: --linux }
-          - { os: macos-15, name: mac, args: --mac --arm64 --x64 }
+          - { os: macos-15, name: mac-arm64, args: --mac --arm64 }
+          - { os: macos-15-intel, name: mac-x64, args: --mac --x64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     defaults: { run: { shell: bash } }
@@ -49,9 +50,9 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a dist/*.AppImage --self-check="$PWD/check-appimage.json" || code=1
           cat check-*.json; exit $code
       - name: Install it and open it (Mac)
-        if: matrix.name == 'mac'
+        if: startsWith(matrix.name, 'mac')
         run: |
-          hdiutil attach -nobrowse -quiet -mountpoint /tmp/bloodfg-dmg dist/*-arm64.dmg
+          hdiutil attach -nobrowse -quiet -mountpoint /tmp/bloodfg-dmg dist/*.dmg
           cp -R /tmp/bloodfg-dmg/bloodfg.app /Applications/ && hdiutil detach -quiet /tmp/bloodfg-dmg
           codesign --verify --deep --strict /Applications/bloodfg.app
           code=0; /Applications/bloodfg.app/Contents/MacOS/bloodfg --self-check="$PWD/check.json" || code=1
