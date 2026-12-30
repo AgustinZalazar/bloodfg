@@ -316,7 +316,10 @@ priv fn put_diff(old: Tree, new: Tree, mut o: std.bytes.Bytes) {
             continue
         }
         let a: view Slot = old.slots[was.to_u64()]
-        let same = a.node == b.node && old.id_of(a.parent) == new.id_of(b.parent)
+        // Becoming part of an instance, or ceasing to be, is told by its outermost node alone.
+        let link = a.node.source != b.node.source && (is_inner(new, w.slot) || is_inner(old, was)) && !is_root(new, w.slot)
+        let equal = if link { same_look(a.node, b.node) } else { a.node == b.node }
+        let same = equal && old.id_of(a.parent) == new.id_of(b.parent)
             && same_colors(old, a.node, new, b.node)
         if !same || moved.contains(id) { changed.push(move id) }
     }
@@ -328,6 +331,13 @@ priv fn put_diff(old: Tree, new: Tree, mut o: std.bytes.Bytes) {
     put_ids(mut o, "added", added)
     put_ids(mut o, "removed", removed)
     put_ids(mut o, "changed", changed)
+}
+
+/// Whether only the name and the links to a component differ.
+priv fn same_look(a: Node, b: Node) -> bool {
+    if a.part != b.part { return false }
+    for i in 1..FIELD_COUNT { if !same_field(a, b, i) { return false } }
+    true
 }
 
 /// Whether equal nodes also look equal: the value of a token may differ.

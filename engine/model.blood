@@ -25,6 +25,10 @@ pub enum Layout { None, Row, Col }
 @derive(Copy, Eq)
 pub enum Align { Start, Center, End, Between }
 
+/// What a frame is for the components: nothing, a main component, or a group of variants.
+@derive(Copy, Eq)
+pub enum Part { None, Main, Set }
+
 @derive(Eq)
 pub struct Node {
     pub id: str
@@ -64,10 +68,21 @@ pub struct Node {
     /// The id of a picture that the server keeps, and whether it covers the box or fits inside.
     pub image: str = ""
     pub contain: bool = false
+    pub part: Part = .None
+    /// The combination of a main component inside a group: "Size=big, State=on".
+    pub variant: str = ""
+    /// Inside an instance: the node that this one follows. See links.blood.
+    pub source: str = ""
+    /// The fields that no longer follow it: bit i is the field i of FIELDS.
+    pub own: u64 = 0
 }
 
 pub fn Kind.text(k: Kind) -> str {
     match k { .Frame => "frame", .Rect => "rect", .Ellipse => "ellipse", .Text => "text", .Icon => "icon" }
+}
+
+pub fn Part.text(p: Part) -> str {
+    match p { .None => "", .Main => "main", .Set => "set" }
 }
 
 pub fn Size.text(s: Size) -> str {
@@ -109,7 +124,7 @@ pub fn Node.new(id: str, kind: Kind) -> Node {
     n
 }
 
-pub fn Node.bytes(n: Node) -> u64 { n.id.len() + n.name.len() + n.text.len() + n.icon.len() + n.gradient.len() + n.shadow.len() + n.font.len() + n.image.len() }
+pub fn Node.bytes(n: Node) -> u64 { n.id.len() + n.name.len() + n.text.len() + n.icon.len() + n.gradient.len() + n.shadow.len() + n.font.len() + n.image.len() + n.source.len() + n.variant.len() }
 
 pub fn valid_name(s: str, max: u64) -> bool {
     let b: [u8] = s
@@ -285,6 +300,103 @@ pub fn Node.fit(n: Node) -> str { if n.contain { "contain" } else { "cover" } }
 
 pub const FIELDS: str = "name, x, y, w, h, sizeW, sizeH, fill, stroke, strokeW, radius, opacity, visible, clip, layout, gap, padX, padY, align, justify, text, fontSize, fontWeight, lineHeight, textAlign, icon, gradient, shadow, font, image, fit"
 
+/// Whether two nodes have the same value in field `i` of FIELDS.
+pub fn same_field(a: Node, b: Node, i: u64) -> bool {
+    match i {
+        0 => a.name == b.name
+        1 => a.x == b.x
+        2 => a.y == b.y
+        3 => a.w == b.w
+        4 => a.h == b.h
+        5 => a.size_w == b.size_w
+        6 => a.size_h == b.size_h
+        7 => a.fill == b.fill
+        8 => a.stroke == b.stroke
+        9 => a.stroke_w == b.stroke_w
+        10 => a.radius == b.radius
+        11 => a.opacity == b.opacity
+        12 => a.visible == b.visible
+        13 => a.clip == b.clip
+        14 => a.layout == b.layout
+        15 => a.gap == b.gap
+        16 => a.pad_x == b.pad_x
+        17 => a.pad_y == b.pad_y
+        18 => a.align == b.align
+        19 => a.justify == b.justify
+        20 => a.text == b.text
+        21 => a.font_size == b.font_size
+        22 => a.font_weight == b.font_weight
+        23 => a.line_height == b.line_height
+        24 => a.text_align == b.text_align
+        25 => a.icon == b.icon
+        26 => a.gradient == b.gradient
+        27 => a.shadow == b.shadow
+        28 => a.font == b.font
+        29 => a.image == b.image
+        30 => a.contain == b.contain
+        _ => true
+    }
+}
+
+/// Copies field `i` of FIELDS from `b`.
+pub fn take_field(mut a: Node, b: Node, i: u64) {
+    match i {
+        0 => { a.name = b.name.clone() }
+        1 => { a.x = b.x }
+        2 => { a.y = b.y }
+        3 => { a.w = b.w }
+        4 => { a.h = b.h }
+        5 => { a.size_w = b.size_w }
+        6 => { a.size_h = b.size_h }
+        7 => { a.fill = b.fill.clone() }
+        8 => { a.stroke = b.stroke.clone() }
+        9 => { a.stroke_w = b.stroke_w }
+        10 => { a.radius = b.radius }
+        11 => { a.opacity = b.opacity }
+        12 => { a.visible = b.visible }
+        13 => { a.clip = b.clip }
+        14 => { a.layout = b.layout }
+        15 => { a.gap = b.gap }
+        16 => { a.pad_x = b.pad_x }
+        17 => { a.pad_y = b.pad_y }
+        18 => { a.align = b.align }
+        19 => { a.justify = b.justify }
+        20 => { a.text = b.text.clone() }
+        21 => { a.font_size = b.font_size }
+        22 => { a.font_weight = b.font_weight }
+        23 => { a.line_height = b.line_height }
+        24 => { a.text_align = b.text_align }
+        25 => { a.icon = b.icon.clone() }
+        26 => { a.gradient = b.gradient.clone() }
+        27 => { a.shadow = b.shadow.clone() }
+        28 => { a.font = b.font.clone() }
+        29 => { a.image = b.image.clone() }
+        30 => { a.contain = b.contain }
+        _ => {}
+    }
+}
+
+pub const FIELD_COUNT: u64 = 31
+
+/// Position of a field in FIELDS, or FIELD_COUNT.
+pub fn field_at(key: str) -> u64 {
+    FIELDS.split(", ").index_of(key.clone()) ?? FIELD_COUNT
+}
+
+/// The names of a set of fields, separated by spaces.
+pub fn field_names(own: u64) -> str {
+    let out: str = ""
+    if own == 0 { return out }
+    let names = FIELDS.split(", ")
+    for i in 0..names.len() {
+        if (own >> i) & 1 == 1 {
+            if out != "" { out.push(" ") }
+            out.push(names[i])
+        }
+    }
+    out
+}
+
 /// A number as JSON: integers without a fraction, everything else shortest round-trip.
 pub fn put_num(mut o: std.bytes.Bytes, x: f64) {
     let i = x.to_i64()
@@ -370,5 +482,9 @@ pub fn Node.put(n: Node, parent: str, mut o: std.bytes.Bytes) {
     put_str(mut o, "font", n.font)
     put_str(mut o, "image", n.image)
     put_str(mut o, "fit", n.fit())
+    put_str(mut o, "component", n.part.text())
+    put_str(mut o, "variant", n.variant)
+    put_str(mut o, "source", n.source)
+    put_str(mut o, "overrides", field_names(n.own))
     o.push_byte('}')
 }

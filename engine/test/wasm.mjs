@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { load } from './abi.mjs';
+import { componentTests } from './components.mjs';
 import { ICON_PATHS } from '../../web/js/icons.js';
 
 const file = process.argv[2] ?? fileURLToPath(new URL('../dist/engine.wasm', import.meta.url));
@@ -31,7 +32,7 @@ test('defaults of each type', () => {
   assert.deepEqual(frame, {
     id: 'n1', type: 'frame', name: 'frame', parent: '', x: 0, y: 0, w: 100, h: 100, sizeW: 'fixed', sizeH: 'fixed',
     fill: '#ffffff', stroke: '', strokeW: 1, radius: 0, opacity: 1, visible: true, clip: true, layout: 'none', gap: 0,
-    padX: 0, padY: 0, align: 'start', justify: 'start', text: '', fontSize: 16, fontWeight: 400, lineHeight: 1.4, textAlign: 'left', icon: '', gradient: '', shadow: '', font: '', image: '', fit: 'cover',
+    padX: 0, padY: 0, align: 'start', justify: 'start', text: '', fontSize: 16, fontWeight: 400, lineHeight: 1.4, textAlign: 'left', icon: '', gradient: '', shadow: '', font: '', image: '', fit: 'cover', component: '', variant: '', source: '', overrides: '',
   });
   assert.deepEqual([shape.fill, shape.clip, text.fill, text.w, text.h, text.sizeW, text.sizeH], ['#d9d9d9', false, '#111111', 0, 0, 'hug', 'hug']);
 });
@@ -426,6 +427,8 @@ test('memory: big texts are refused before they exhaust the engine', () => {
   for (let i = 0; i < 40; i++) { ok(e.call({ cmd: 'undo' })); ok(apply(e, ops)); }
   assert.ok(x.memory.buffer.byteLength < 700e6, `memory ${x.memory.buffer.byteLength}`);
 });
+
+componentTests({ test, engine, ok, bad, apply, create, doc, boxes, state, random });
 
 /** Deterministic generator: next(n) is an integer below n. */
 function random(seed) {

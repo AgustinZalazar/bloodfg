@@ -1,0 +1,678 @@
+// Components (contract section 2). An instance is made of ordinary nodes: each one names in `source`
+// the node of the main component that it follows, and `own` marks the fields that it changed. After
+// every op, `follow` brings the instances of what changed up to date, so layout, export, undo and
+// drafts need to know nothing about this.
+namespace bloodfg
+
+/// Bits of `own`, in the order of FIELDS.
+const NAME: u64 = 1
+const PLACE: u64 = 6
+const WIDE: u64 = 40
+const HIGH: u64 = 80
+const VISIBLE: u64 = 4096
+/// What an instance keeps of a node when it changes to another component: fill, visible, text, icon, image, fit.
+const CONTENT: u64 = 1645219968
+/// Nodes of a piece that `convert` compares.
+const MAX_PIECE: u64 = 400
+
+priv fn bit(own: u64, i: u64) -> bool { (own >> i) & 1 == 1 }
+
+priv fn parent_of(t: Tree, s: u32) -> u32 { t.slots[s.to_u64()].parent }
+
+/// Whether the node is the outermost one of an instance.
+pub fn is_root(t: Tree, s: u32) -> bool {
+    let up = parent_of(t, s)
+    t.slots[s.to_u64()].node.source != "" && (up == NONE || t.slots[up.to_u64()].node.source == "")
+}
+
+/// Whether the node belongs to an instance without being its outermost one.
+pub fn is_inner(t: Tree, s: u32) -> bool { s != NONE && t.slots[s.to_u64()].node.source != "" && !is_root(t, s) }
+
+/// The outermost node of the instance that holds `s`.
+priv fn root_of(t: Tree, s: u32) -> u32 {
+    let at = s
+    while is_inner(t, at) { at = parent_of(t, at) }
+    at
+}
+
+pub fn quoted(t: Tree, s: u32) -> str {
+    let n: view Node = t.slots[s.to_u64()].node
+    "\"${n.id}\" (${cut(n.name)})"
+}
+
+/// Refuses to change what an instance is made of: that is decided by its main component.
+pub fn check_free(t: Tree, s: u32) fails { Fault } {
+    if t.linked == 0 || s == NONE || t.slots[s.to_u64()].node.source == "" { return }
+    let r = root_of(t, s)
+    let from = t.slots[r.to_u64()].node.source.clone()
+    fail fault("locked", "\"${t.id_of(s)}\" belongs to the instance ${quoted(t, r)}, whose layers are decided by its component \"$from\". Change the component, hide the layer with visible false, or detach the instance first")
+}
+
+/// The nodes that follow another one from outside an instance, that is the instances of `main`.
+pub fn instances(t: Tree, main: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..t.slots.len() {
+        let s = i.to_u32()
+        if t.slots[i].node.source == main && is_root(t, s) { out.push(s) }
+    }
+    out
+}
+
+/// Whether a main component is `find`, or holds it or an instance of it at any depth.
+priv fn reaches(t: Tree, from: u32, find: u32) -> bool {
+    let seen: Set<u32> = Set.new()
+    let todo: Vec<u32> = [from]
+    while todo.try_pop() is .Some(s) {
+        if s == find { return true }
+        if !seen.insert(s) { continue }
+        for w in t.walk(s) {
+            let n: view Node = t.slots[w.slot.to_u64()].node
+            if n.part == Part.Main { todo.push(w.slot) }
+            if n.source != "" && is_root(t, w.slot) { if t.find(n.source) is .Some(m) { todo.push(m) } }
+        }
+    }
+    false
+}
+
+/// Refuses to put `s` (with its content) in a place inside a component that `s` depends on.
+pub fn check_loop(t: Tree, s: u32, parent: u32) fails { Fault } {
+    if t.linked == 0 { return }
+    let at = parent
+    while at != NONE {
+        if t.slots[at.to_u64()].node.part == Part.Main && reaches(t, s, at) {
+            fail fault("cycle", "the component ${quoted(t, at)} cannot contain an instance of itself, not even through another component")
+        }
+        at = parent_of(t, at)
+    }
+}
+
+/// The main component that an op names: itself, or the one of an instance.
+pub fn need_main(t: Tree, id: str) -> u32 fails { Fault } {
+    let .Some(s) = t.find(id) else { fail fault("unknown_node", "there is no component \"${cut(id)}\"") }
+    let n: view Node = t.slots[s.to_u64()].node
+    if n.part == Part.Main { return s }
+    if n.part == Part.Set && t.kids_of(s).len() > 0 { return t.kids_of(s)[0] }
+    if is_root(t, s) { if t.find(n.source) is .Some(m) { return m } }
+    fail fault("bad_value", "\"${cut(id)}\" is not a component; turn a frame into one with {\"op\":\"component\",\"id\":\"...\"}")
+}
+
+/// Rewrites a node through the journal, if it changes.
+pub fn put_node(mut t: Tree, mut job: Job, move n: Node) {
+    let s = t.find(n.id) ?? NONE
+    if s != NONE && n != t.slots[s.to_u64()].node { job.exec(mut t, .Change { node: move n }) }
+}
+
+/// The fields that `n` changed on purpose by setting `keys`: those equal to the source follow it again.
+/// A size and its mode go together.
+pub fn note_own(t: Tree, mut n: Node, keys: u64, root: bool) {
+    let .Some(m) = t.find(n.source) else { return }
+    let src: view Node = t.slots[m.to_u64()].node
+    let wide = !(same_field(n, src, 3) && same_field(n, src, 5))
+    let high = !(same_field(n, src, 4) && same_field(n, src, 6))
+    for i in 0..FIELD_COUNT {
+        if !bit(keys, i) || (root && bit(PLACE, i)) { continue }
+        let (group, differs) = if bit(WIDE, i) { (WIDE, wide) } else if bit(HIGH, i) { (HIGH, high) } else { (1u64 << i, !same_field(n, src, i)) }
+        n.own = if differs { n.own | group } else { n.own & ~group }
+    }
+}
+
+/// What a follower must be: its source, except its own fields and, for the outermost node, its place.
+priv fn followed(src: Node, was: Node, root: bool) -> Node {
+    let n = src.clone()
+    let keep = if root { was.own | PLACE } else { was.own }
+    if keep != 0 { for i in 0..FIELD_COUNT { if bit(keep, i) { take_field(mut n, was, i) } } }
+    n.id = was.id.clone()
+    n.source = was.source.clone()
+    n.own = was.own
+    n.part = .None
+    n.variant = ""
+    n
+}
+
+/// Makes one instance match its main component again.
+pub fn sync(mut t: Tree, mut job: Job, r: u32) fails { Fault } {
+    let head = t.id_of(r)
+    let .Some(main) = t.find(t.slots[r.to_u64()].node.source) else { return }
+    let copies: Map<str, str> = Map.new()
+    for w in t.walk(r) {
+        let n: view Node = t.slots[w.slot.to_u64()].node
+        if n.source != "" { copies.insert(n.source.clone(), n.id.clone()) }
+    }
+    let plan = t.walk(main)
+    let base = t.depth(r)
+    let wanted: Set<str> = Set.new()
+    for w in plan {
+        let src = t.slots[w.slot.to_u64()].node.clone()
+        let _ = wanted.insert(src.id.clone())
+        if w.depth == 0 {
+            put_node(mut t, mut job, followed(src, t.slots[r.to_u64()].node, true))
+            continue
+        }
+        let up = copies.get_cloned(t.id_of(parent_of(t, w.slot))) ?? head
+        let at = t.place(w.slot)
+        if copies.get_cloned(src.id) is .Some(id) {
+            let s = t.find(id) ?? r
+            if t.id_of(parent_of(t, s)) != up || t.place(s) != at { job.exec(mut t, .Move { id: id.clone(), parent: up, at: at }) }
+            put_node(mut t, mut job, followed(src, t.slots[s.to_u64()].node, false))
+        } else {
+            if base + w.depth > MAX_DEPTH { fail fault("limit", "an instance would nest more than $MAX_DEPTH levels deep") }
+            let id = job.fresh(t, "$head/${src.id}")
+            if t.find(id).is_some() { fail fault("duplicate_id", "the id \"$id\" already exists") }
+            let n = src.clone()
+            n.id = id.clone()
+            n.source = src.id.clone()
+            n.own = 0
+            n.part = .None
+            n.variant = ""
+            room(t, 1, n.bytes())?
+            copies.insert(src.id.clone(), id)
+            job.exec(mut t, .Insert { node: move n, parent: up, at: at })
+        }
+    }
+    let all = t.walk(r)
+    while all.try_pop() is .Some(w) {
+        let n: view Node = t.slots[w.slot.to_u64()].node
+        if !wanted.contains(n.source) {
+            let gone = n.id.clone()
+            job.exec(mut t, .Remove { id: gone })
+        }
+    }
+}
+
+/// Marks the main components that hold `s`.
+priv fn touch(t: Tree, s: u32, mut dirty: Set<u32>) {
+    let at = s
+    while at != NONE {
+        if t.slots[at.to_u64()].node.part == Part.Main { let _ = dirty.insert(at) }
+        at = parent_of(t, at)
+    }
+}
+
+/// How many components are under one another in it: a component is brought up to date after those it uses.
+priv fn height(t: Tree, main: u32, mut known: Map<u32, u64>) -> u64 {
+    if known.get_cloned(main) is .Some(h) { return h }
+    known.insert(main, 0)
+    let most: u64 = 0
+    for w in t.walk(main) {
+        if w.slot == main { continue }
+        let n: view Node = t.slots[w.slot.to_u64()].node
+        if n.part == Part.Main { most = std.num.max(most, height(t, w.slot, mut known) + 1) }
+        if n.source != "" && is_root(t, w.slot) {
+            if t.find(n.source) is .Some(m) { most = std.num.max(most, height(t, m, mut known) + 1) }
+        }
+    }
+    known.insert(main, most)
+    most
+}
+
+/// Brings up to date the instances of every component that the journal touched from `from` on.
+pub fn follow(mut t: Tree, mut job: Job, from: u64) fails { Fault } {
+    if t.linked == 0 { return }
+    let dirty: Set<u32> = Set.new()
+    let seen = from
+    let known: Map<u32, u64> = Map.new()
+    loop {
+        while seen < job.log.len() {
+            // The journal holds the inverses: what was inserted is a Remove, and so on.
+            let places: Vec<str> = match job.log[seen] {
+                .Insert { parent, .. } => [parent.clone()]
+                .Remove { id } => [id.clone()]
+                .Change { node } => [node.id.clone()]
+                .Move { id, parent, .. } => [id.clone(), parent.clone()]
+                .SetToken { .. } | .Nothing => []
+            }
+            for p in places { if t.find(p) is .Some(s) { touch(t, s, mut dirty) } }
+            seen += 1
+        }
+        let next = NONE
+        let low: u64 = std.u64.MAX
+        for s in dirty.items_view() {
+            let h = height(t, s, mut known)
+            if h < low {
+                low = h
+                next = s
+            }
+        }
+        if next == NONE { return }
+        let _ = dirty.remove(next)
+        for r in instances(t, t.id_of(next)) { sync(mut t, mut job, r)? }
+    }
+}
+
+/// `{"op":"component","id","name"?}`: a frame becomes a main component where it is.
+pub fn component(mut t: Tree, mut job: Job, s: u32, name: str) -> str fails { Fault } {
+    let n = t.slots[s.to_u64()].node.clone()
+    if n.kind != Kind.Frame { fail fault("bad_value", "only a frame can be a component; put the ${n.kind.text()} \"${n.id}\" inside a frame first") }
+    if n.part == Part.Set { fail fault("bad_value", "\"${n.id}\" is a group of variants, already a component") }
+    check_free(t, s)?
+    n.part = .Main
+    if name != "" { n.name = name.clone() }
+    let id = n.id.clone()
+    room(t, 0, n.bytes())?
+    put_node(mut t, mut job, move n)
+    id
+}
+
+/// A size that only means something inside an auto-layout becomes fixed when the instance is outside of one.
+pub fn settle_size(mut t: Tree, mut job: Job, r: u32, main: u32) {
+    let up = parent_of(t, r)
+    if up != NONE && t.slots[up.to_u64()].node.layout != Layout.None { return }
+    let n = t.slots[r.to_u64()].node.clone()
+    if n.size_w != Size.Fill && n.size_h != Size.Fill { return }
+    for b in resolve(t, NONE) {
+        if b.slot != main { continue }
+        if n.size_w == Size.Fill {
+            n.size_w = .Fixed
+            n.w = b.w
+            n.own = n.own | WIDE
+        }
+        if n.size_h == Size.Fill {
+            n.size_h = .Fixed
+            n.h = b.h
+            n.own = n.own | HIGH
+        }
+    }
+    put_node(mut t, mut job, move n)
+}
+
+/// A new instance of `main` with every layer following it.
+pub fn place(mut t: Tree, mut job: Job, main: u32, id: str, parent: u32, at: u64, x: f64, y: f64) -> u32 fails { Fault } {
+    check_loop(t, main, parent)?
+    let n = t.slots[main.to_u64()].node.clone()
+    n.source = n.id.clone()
+    n.id = id.clone()
+    n.part = .None
+    n.variant = ""
+    n.own = 0
+    n.x = x
+    n.y = y
+    room(t, 1, n.bytes())?
+    if t.depth(parent) + 1 > MAX_DEPTH { fail fault("limit", "nodes nest at most $MAX_DEPTH levels deep") }
+    let home = t.id_of(parent)
+    job.exec(mut t, .Insert { node: move n, parent: home, at: at })
+    let r = t.find(id) ?? NONE
+    sync(mut t, mut job, r)?
+    settle_size(mut t, mut job, r, main)
+    r
+}
+
+/// The layer of an instance that follows the node `key` of its component, or has that id.
+pub fn layer(t: Tree, r: u32, key: str) -> u32 fails { Fault } {
+    let known: str = ""
+    for w in t.walk(r) {
+        let n: view Node = t.slots[w.slot.to_u64()].node
+        if n.source == key || n.id == key { return w.slot }
+        if known.len() < 600 { known.push("${if known == "" { "" } else { ", " }}${n.source} (${cut(n.name)})") }
+    }
+    fail fault("unknown_node", "`overrides`: the component has no node \"${cut(key)}\"; its nodes are: $known")
+}
+
+/// `{"op":"reset","id"}`: a layer and its content, or the whole instance, follow the component again.
+pub fn reset(mut t: Tree, mut job: Job, s: u32) -> str fails { Fault } {
+    if t.slots[s.to_u64()].node.source == "" { fail fault("bad_value", "\"${t.id_of(s)}\" is not part of an instance") }
+    for w in t.walk(s) {
+        let n = t.slots[w.slot.to_u64()].node.clone()
+        n.own = 0
+        put_node(mut t, mut job, move n)
+    }
+    let r = root_of(t, s)
+    sync(mut t, mut job, r)?
+    if r == s { settle_size(mut t, mut job, r, t.find(t.slots[r.to_u64()].node.source) ?? NONE) }
+    t.id_of(s)
+}
+
+/// The instance becomes ordinary nodes. An instance inside it becomes a direct one of its own component.
+pub fn loosen(mut t: Tree, mut job: Job, r: u32) {
+    let main = t.find(t.slots[r.to_u64()].node.source) ?? NONE
+    for w in t.walk(r) {
+        let n = t.slots[w.slot.to_u64()].node.clone()
+        if t.find(n.source) is .Some(src) {
+            // Below a component that is itself inside this one, the node already follows the right one.
+            let at = src
+            while at != NONE && at != main && t.slots[at.to_u64()].node.part != Part.Main { at = parent_of(t, at) }
+            if at == main {
+                let s: view Node = t.slots[src.to_u64()].node
+                n.source = s.source.clone()
+                n.own = if n.source == "" { 0 } else { n.own | s.own }
+            }
+        }
+        put_node(mut t, mut job, move n)
+    }
+}
+
+/// `{"op":"detach","id"}`: an instance, or a component without instances, becomes ordinary nodes.
+pub fn detach(mut t: Tree, mut job: Job, s: u32) -> str fails { Fault } {
+    let n = t.slots[s.to_u64()].node.clone()
+    if n.part == Part.Main && n.variant == "" {
+        check_unused(t, s)?
+        n.part = .None
+        put_node(mut t, mut job, move n)
+    } else if is_root(t, s) {
+        loosen(mut t, mut job, s)
+    } else {
+        check_free(t, s)?
+        fail fault("bad_value", "\"${t.id_of(s)}\" is neither an instance nor a component")
+    }
+    t.id_of(s)
+}
+
+/// The instances, outside of `s`, of components that are in it.
+pub fn outside_uses(t: Tree, s: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if t.linked == 0 { return out }
+    let mains: Set<str> = Set.new()
+    for w in t.walk(s) {
+        let n: view Node = t.slots[w.slot.to_u64()].node
+        if n.part == Part.Main { let _ = mains.insert(n.id.clone()) }
+    }
+    if mains.len() == 0 { return out }
+    for i in 0..t.slots.len() {
+        let k = i.to_u32()
+        if t.slots[i].node.source != "" && mains.contains(t.slots[i].node.source) && is_root(t, k) && !t.inside(k, s) { out.push(k) }
+    }
+    out
+}
+
+pub fn check_unused(t: Tree, s: u32) fails { Fault } {
+    let uses = outside_uses(t, s)
+    if uses.len() == 0 { return }
+    let names: str = ""
+    for i in 0..std.num.min(uses.len(), 5) { names.push("${if i > 0 { ", " } else { "" }}${quoted(t, uses[i])}") }
+    if uses.len() > 5 { names.push(" and ${uses.len() - 5} more") }
+    fail fault("in_use", "the component ${quoted(t, s)} has ${uses.len()} instance(s) outside of it: $names. Delete them first, or add \"detach\":true to the op to turn them into ordinary nodes that look the same")
+}
+
+/// Turns into ordinary nodes every instance that would lose its component with `s`.
+pub fn free_uses(mut t: Tree, mut job: Job, s: u32) {
+    loop {
+        let uses = outside_uses(t, s)
+        if uses.len() == 0 { return }
+        for r in uses { loosen(mut t, mut job, r) }
+    }
+}
+
+/// Makes `r` an instance of another component. A layer keeps its content when the new one has a layer
+/// of the same type and name; repeated names are paired in drawing order.
+pub fn swap(mut t: Tree, mut job: Job, r: u32, main: u32) -> str fails { Fault } {
+    let head = t.slots[r.to_u64()].node.clone()
+    if head.source == "" || !is_root(t, r) {
+        check_free(t, r)?
+        fail fault("bad_value", "\"${head.id}\" is not an instance")
+    }
+    let id = head.id.clone()
+    let target = t.id_of(main)
+    if head.source == target { return id }
+    check_loop(t, main, parent_of(t, r))?
+    let old: Vec<str> = []
+    for w in t.walk(r) { if w.slot != r { old.push(t.id_of(w.slot)) } }
+    // Flat, so that no layer has to go into one that is below it.
+    for k in old { job.exec(mut t, .Move { id: k.clone(), parent: id.clone(), at: MAX_NODES }) }
+    let taken: Vec<bool> = Vec.filled(old.len(), false)
+    for w in t.walk(main) {
+        if w.slot == main { continue }
+        let kind = t.slots[w.slot.to_u64()].node.kind
+        let name = t.slots[w.slot.to_u64()].node.name.clone()
+        for i in 0..old.len() {
+            if taken[i] { continue }
+            let n = t.slots[(t.find(old[i]) ?? r).to_u64()].node.clone()
+            if n.kind != kind || source_name(t, n) != name { continue }
+            taken[i] = true
+            n.source = t.id_of(w.slot)
+            n.own = n.own & CONTENT
+            put_node(mut t, mut job, move n)
+            break
+        }
+    }
+    let i = old.len()
+    while i > 0 {
+        i -= 1
+        if !taken[i] { job.exec(mut t, .Remove { id: old[i].clone() }) }
+    }
+    head.source = target
+    head.own = head.own & (NAME | VISIBLE | WIDE | HIGH)
+    put_node(mut t, mut job, move head)
+    sync(mut t, mut job, r)?
+    settle_size(mut t, mut job, r, main)
+    id
+}
+
+/// The name of the layer in the component: the instance may have renamed its own.
+priv fn source_name(t: Tree, n: Node) -> str {
+    if t.find(n.source) is .Some(s) { t.slots[s.to_u64()].node.name.clone() } else { n.name.clone() }
+}
+
+// ---------- turning similar pieces into instances ----------
+
+priv struct Match { memo: Map<u64, u64>, pairs: Vec<(u32, u32)>, missing: Vec<u32>, far: str }
+
+const NEVER: u64 = 1000000000
+
+priv fn count_ones(x: u64) -> u64 {
+    let n: u64 = 0
+    let v = x
+    while v != 0 {
+        v = v & (v - 1)
+        n += 1
+    }
+    n
+}
+
+/// The fields in which `c` differs from the layer `m` that it would follow. A place or a size that the
+/// layout decides anyway does not count.
+priv fn differences(t: Tree, m: u32, c: u32, root: bool) -> u64 {
+    let a: view Node = t.slots[m.to_u64()].node
+    let b: view Node = t.slots[c.to_u64()].node
+    let own: u64 = 0
+    for i in 0..FIELD_COUNT { if !same_field(a, b, i) { own = own | (1u64 << i) } }
+    let up = parent_of(t, c)
+    let auto_in = up != NONE && t.slots[up.to_u64()].node.layout != Layout.None
+    let from = parent_of(t, m)
+    let both = auto_in && from != NONE && t.slots[from.to_u64()].node.layout != Layout.None
+    if root || both { own = own & ~PLACE }
+    if a.size_w == b.size_w && effective(b, b.size_w, auto_in, b.w) != Size.Fixed && a.w > 0.0 { own = own & ~WIDE }
+    if a.size_h == b.size_h && effective(b, b.size_h, auto_in, b.h) != Size.Fixed && a.h > 0.0 { own = own & ~HIGH }
+    if own & WIDE != 0 { own = own | WIDE }
+    if own & HIGH != 0 { own = own | HIGH }
+    own
+}
+
+/// How far `c` is from being a copy of `m`: NEVER if it has a layer that `m` lacks.
+priv fn Match.cost(mut k: Match, t: Tree, m: u32, c: u32) -> u64 {
+    let key = (m.to_u64() << 32) | c.to_u64()
+    if k.memo.get_cloned(key) is .Some(v) { return v }
+    let v = k.measure(t, m, c)
+    k.memo.insert(key, v)
+    v
+}
+
+priv fn Match.measure(mut k: Match, t: Tree, m: u32, c: u32) -> u64 {
+    let a: view Node = t.slots[m.to_u64()].node
+    let b: view Node = t.slots[c.to_u64()].node
+    if a.kind != b.kind || b.part != Part.None { return NEVER }
+    // An instance can only be paired with its component or with another instance of it.
+    if b.source != "" && b.source != a.source && b.source != a.id { return NEVER }
+    let grid = k.grid(t, m, c)
+    let inside = grid[grid.len() - 1]
+    if inside >= NEVER { return NEVER }
+    inside + count_ones(differences(t, m, c, false)) + (if a.name == b.name { 0 } else { 2 })
+}
+
+/// `grid[i * width + j]`: the best way to pair the first j children of `c` with the first i of `m`, in order.
+priv fn Match.grid(mut k: Match, t: Tree, m: u32, c: u32) -> Vec<u64> {
+    let a: Vec<u32> = t.kids_of(m).to_owned()
+    let b: Vec<u32> = t.kids_of(c).to_owned()
+    if b.len() > a.len() { return [NEVER] }
+    let wide = b.len() + 1
+    let grid: Vec<u64> = Vec.filled((a.len() + 1) * wide, NEVER)
+    for i in 0..=a.len() { grid[i * wide] = i * 4 }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            if j > i || b.len() - j > a.len() - i { continue }
+            let skip = grid[(i - 1) * wide + j] + 4
+            let before = grid[(i - 1) * wide + j - 1]
+            let pair = if before >= NEVER { NEVER } else { before + k.cost(t, a[i - 1], b[j - 1]) }
+            grid[i * wide + j] = std.num.min(std.num.min(skip, pair), NEVER)
+        }
+    }
+    grid
+}
+
+priv fn Match.collect(mut k: Match, t: Tree, m: u32, c: u32) {
+    k.pairs.push((m, c))
+    let a: Vec<u32> = t.kids_of(m).to_owned()
+    let b: Vec<u32> = t.kids_of(c).to_owned()
+    let grid = k.grid(t, m, c)
+    let wide = b.len() + 1
+    let i = a.len()
+    let j = b.len()
+    while i > 0 {
+        let now = grid[i * wide + j]
+        if j > 0 && grid[(i - 1) * wide + j - 1] < NEVER && now == grid[(i - 1) * wide + j - 1] + k.cost(t, a[i - 1], b[j - 1]) {
+            j -= 1
+            k.collect(t, a[i - 1], b[j])
+        } else {
+            k.missing.push(a[i - 1])
+        }
+        i -= 1
+    }
+}
+
+/// `{"op":"convert","id","component"}`: an existing piece becomes an instance where it is, with its
+/// ids, and looks exactly the same: each difference becomes a change of the instance, and what the
+/// piece lacks is hidden in it.
+pub fn convert(mut t: Tree, mut job: Job, c: u32, main: u32) -> str fails { Fault } {
+    let id = t.id_of(c)
+    let what = quoted(t, main)
+    if is_root(t, c) { fail fault("bad_value", "\"$id\" is already an instance: use swap to change its component") }
+    check_free(t, c)?
+    if t.inside(c, main) || t.inside(main, c) { fail fault("bad_value", "\"$id\" and the component $what are one inside the other") }
+    if t.slots[c.to_u64()].node.part != Part.None { fail fault("bad_value", "\"$id\" is itself a component") }
+    if t.walk(c).len() > MAX_PIECE || t.walk(main).len() > MAX_PIECE { fail fault("limit", "a piece to convert holds at most $MAX_PIECE nodes") }
+    check_loop(t, main, parent_of(t, c))?
+    let k = Match { memo: Map.new(), pairs: [], missing: [], far: "" }
+    if k.cost(t, main, c) >= NEVER {
+        fail fault("bad_value", "\"$id\" cannot be an instance of $what: it has layers, or an order of them, that the component lacks. Use the piece with the most layers as the component, or leave this one out")
+    }
+    k.collect(t, main, c)
+    let top = c
+    while parent_of(t, top) != NONE { top = parent_of(t, top) }
+    let before = look(t, top)
+    let changes: Vec<Node> = []
+    for p in k.pairs {
+        let (m, s) = p
+        let n = t.slots[s.to_u64()].node.clone()
+        let root = s == c
+        n.own = differences(t, m, s, root)
+        if !root { n.own = n.own & ~NAME }
+        n.source = t.id_of(m)
+        changes.push(move n)
+    }
+    for n in changes { put_node(mut t, mut job, n.clone()) }
+    sync(mut t, mut job, c)?
+    for m in k.missing {
+        let key = t.id_of(m)
+        let n = t.slots[layer(t, c, key)?.to_u64()].node.clone()
+        if !n.visible { continue }
+        n.visible = false
+        n.own = VISIBLE
+        put_node(mut t, mut job, move n)
+    }
+    if look(t, top) != before { fail fault("bad_value", "\"$id\" would not look the same as an instance of $what, so it was left as it is") }
+    id
+}
+
+/// Copies `n` for `duplicate`: a copy of a main component, or of what is inside it, follows the original.
+pub fn copied(n: Node, in_main: bool) -> Node {
+    let c = n.clone()
+    if in_main {
+        c.source = n.id.clone()
+        c.own = 0
+    }
+    c.part = .None
+    c.variant = ""
+    c
+}
+
+/// The part of a node about components, as it came in a file or in a `create`.
+pub struct Link { pub id: str, pub source: str, pub own: u64, pub part: Part, pub variant: str }
+
+/// Checks and restores the links of nodes that were just created. In a file (`strict`) a wrong one is an
+/// error; in a `create` the nodes stay as ordinary ones, for example when their component is not here.
+/// What an instance looks like always wins: a difference with its component becomes a change of its own.
+pub fn relink(mut t: Tree, mut job: Job, links: Vec<Link>, strict: bool) fails { Fault } {
+    if links.len() == 0 { return }
+    for l in links {
+        let .Some(s) = t.find(l.id) else { continue }
+        let n = t.slots[s.to_u64()].node.clone()
+        n.source = l.source.clone()
+        n.own = l.own
+        n.part = l.part
+        n.variant = l.variant.clone()
+        if n.part != Part.None && n.kind != Kind.Frame { fail fault("bad_value", "\"${l.id}\": only a frame can be a component") }
+        put_node(mut t, mut job, move n)
+    }
+    let again = true
+    while again {
+        again = false
+        for l in links {
+            let .Some(s) = t.find(l.id) else { continue }
+            let why = wrong_link(t, s, strict)
+            if why == "" { continue }
+            if strict { fail fault("bad_value", "\"${l.id}\": $why") }
+            again = true
+            for w in t.walk(if t.slots[s.to_u64()].node.source == "" { s } else { root_of(t, s) }) {
+                let n = t.slots[w.slot.to_u64()].node.clone()
+                if n.source == "" && w.slot != s && !(t.slots[s.to_u64()].node.part == Part.Set && w.depth == 1) { continue }
+                if n.part == Part.Set { n.part = .None }
+                if n.source != "" { n.part = .None }
+                n.source = ""
+                n.own = 0
+                n.variant = ""
+                put_node(mut t, mut job, move n)
+            }
+        }
+    }
+    let known: Map<u32, u64> = Map.new()
+    let roots: Vec<(u64, u32)> = []
+    for l in links {
+        let .Some(s) = t.find(l.id) else { continue }
+        let n = t.slots[s.to_u64()].node.clone()
+        if n.source == "" { continue }
+        let .Some(m) = t.find(n.source) else { continue }
+        n.own = n.own | differences(t, m, s, is_root(t, s))
+        put_node(mut t, mut job, move n)
+        if is_root(t, s) { roots.push((height(t, m, mut known), s)) }
+    }
+    roots.sort_by({ a, b => a.0.cmp(b.0) })
+    for r in roots { sync(mut t, mut job, r.1)? }
+}
+
+/// What is wrong with the link of a node, or "".
+priv fn wrong_link(t: Tree, s: u32, strict: bool) -> str {
+    let n: view Node = t.slots[s.to_u64()].node
+    if n.part == Part.Set || n.variant != "" { return wrong_variant(t, s) }
+    if n.source == "" { return "" }
+    if n.part != Part.None { return "a component cannot follow another node" }
+    let .Some(m) = t.find(n.source) else { return "`source` names a node that does not exist" }
+    if t.slots[m.to_u64()].node.kind != n.kind { return "`source` names a node of another type" }
+    if !is_root(t, s) {
+        // Its place is checked from the outermost one.
+        return ""
+    }
+    if t.slots[m.to_u64()].node.part != Part.Main { return "`source` does not name a component" }
+    let at = parent_of(t, s)
+    while at != NONE {
+        if t.slots[at.to_u64()].node.part == Part.Main && reaches(t, m, at) { return "the component ${quoted(t, at)} contains an instance of itself" }
+        at = parent_of(t, at)
+    }
+    let seen: Set<str> = Set.new()
+    let all = t.walk(s)
+    for w in all {
+        let k: view Node = t.slots[w.slot.to_u64()].node
+        let .Some(src) = t.find(k.source) else { return "the instance holds \"${k.id}\", which is not in its component" }
+        if !t.inside(src, m) || !seen.insert(k.source.clone()) { return "the instance holds \"${k.id}\", which is not in its component" }
+        if k.part != Part.None { return "the instance holds a component" }
+    }
+    if !strict && all.len() != t.walk(m).len() { return "the instance lacks layers of its component" }
+    ""
+}

@@ -20,14 +20,16 @@ pub struct Done {
     pub pairs: Vec<Vec<Pair>>
 }
 
-priv struct Job {
-    log: Vec<Prim>
-    gen: Gen
-    forced: Vec<Pair>
-    made: Vec<Pair>
+pub struct Job {
+    pub log: Vec<Prim>
+    pub gen: Gen
+    pub forced: Vec<Pair>
+    pub made: Vec<Pair>
+    /// Parts of components among the nodes just created, checked when all of them exist.
+    pub links: Vec<Link> = []
 }
 
-priv fn Job.fresh(mut job: Job, t: Tree, src: str) -> str {
+pub fn Job.fresh(mut job: Job, t: Tree, src: str) -> str {
     let id: str = ""
     for p in job.forced { if p.src == src { id = p.id.clone() } }
     while id == "" {
@@ -39,7 +41,7 @@ priv fn Job.fresh(mut job: Job, t: Tree, src: str) -> str {
     id
 }
 
-priv fn Job.exec(mut job: Job, mut t: Tree, move p: Prim) { job.log.push(t.exec(move p)) }
+pub fn Job.exec(mut job: Job, mut t: Tree, move p: Prim) { job.log.push(t.exec(move p)) }
 
 /// Applies a whole list of ops or none. `forced` holds the ids generated the first time, one list
 /// per op, when a draft is being replayed.
@@ -55,7 +57,13 @@ pub fn run_ops(mut t: Tree, mut gen: Gen, ops: std.json.DocNode, forced: Vec<Vec
         job.forced = if i < forced.len() { forced[i].clone() } else { [] }
         let name = op_name(op)
         try {
+            let from = job.log.len()
             ids.push(run_op(mut t, mut job, name, op)?)
+            if i + 1 == ops.len() {
+                let links = std.mem.replace(mut job.links, [])
+                relink(mut t, mut job, links, false)?
+            }
+            follow(mut t, mut job, from)?
         } catch {
             Fault { code, msg } => { bad = .Some(fault(code, "ops[$i] (${cut(name)}): $msg")) }
         }
@@ -91,7 +99,7 @@ priv fn run_op(mut t: Tree, mut job: Job, name: str, op: std.json.DocNode) -> st
             move_node(mut t, mut job, op)?
         }
         "delete" => {
-            only(op, "op, id")?
+            only(op, "op, id, detach")?
             delete(mut t, mut job, op)?
         }
         "duplicate" => {
@@ -106,7 +114,48 @@ priv fn run_op(mut t: Tree, mut job: Job, name: str, op: std.json.DocNode) -> st
             only(op, "op, name")?
             token_delete(mut t, mut job, op)?
         }
-        _ => fail fault("bad_request", "`op` must be one of: create, update, move, delete, duplicate, token_set, token_delete")
+        "component" => {
+            only(op, "op, id, name")?
+            component(mut t, mut job, need_node(t, op)?, get_name(op)?)?
+        }
+        "instance" => {
+            only(op, "op, component, variant, id, parent, index, x, y, set, overrides")?
+            instance(mut t, mut job, op)?
+        }
+        "swap" => {
+            only(op, "op, id, component, variant")?
+            let s = need_node(t, op)?
+            let from = if op.get("component").is_some() { need_str(op, "component")? } else { t.id_of(s) }
+            let main = choose_variant(t, need_main(t, from)?, op)?
+            swap(mut t, mut job, s, main)?
+        }
+        "reset" => {
+            only(op, "op, id")?
+            reset(mut t, mut job, need_node(t, op)?)?
+        }
+        "detach" => {
+            only(op, "op, id")?
+            let s = need_node(t, op)?
+            if t.slots[s.to_u64()].node.part == Part.Set { ungroup(mut t, mut job, s) } else { detach(mut t, mut job, s)? }
+        }
+        "convert" => {
+            only(op, "op, id, component")?
+            let main = need_main(t, need_str(op, "component")?)?
+            convert(mut t, mut job, need_node(t, op)?, main)?
+        }
+        "variants" => {
+            only(op, "op, ids, id, name, values")?
+            group_variants(mut t, mut job, op)?
+        }
+        "variant_new" => {
+            only(op, "op, from, id, variant")?
+            variant_new(mut t, mut job, op)?
+        }
+        "property" => {
+            only(op, "op, id, name, value, to, delete, detach")?
+            property(mut t, mut job, op)?
+        }
+        _ => fail fault("bad_request", "`op` must be one of: create, update, move, delete, duplicate, token_set, token_delete, component, instance, swap, reset, detach, convert, variants, variant_new, property")
     }
 }
 
@@ -127,21 +176,21 @@ pub fn need_str(j: std.json.DocNode, key: str) -> str fails { Fault } {
     s
 }
 
-priv fn need_node(t: Tree, j: std.json.DocNode) -> u32 fails { Fault } {
+pub fn need_node(t: Tree, j: std.json.DocNode) -> u32 fails { Fault } {
     let id = need_str(j, "id")?
     let .Some(s) = t.find(id) else { fail fault("unknown_node", "there is no node \"${cut(id)}\"; use the ids returned by `doc`") }
     s
 }
 
 /// Missing means "on top"; past the end is the same.
-priv fn get_index(j: std.json.DocNode) -> u64 fails { Fault } {
+pub fn get_index(j: std.json.DocNode) -> u64 fails { Fault } {
     let .Some(v) = j.get("index") else { return MAX_NODES }
     let x = v.as_f64() ?? -1.0
     if !(x >= 0.0) || x != std.f64.floor(x) { fail fault("bad_value", "`index` must be a whole number from 0 (bottom) up; leave it out for the top") }
     std.num.min(x.to_u64(), MAX_NODES)
 }
 
-priv fn get_id(key: str, v: std.json.DocNode) -> str fails { Fault } {
+pub fn get_id(key: str, v: std.json.DocNode) -> str fails { Fault } {
     let s = v.as_str() ?? ""
     if !valid_name(s, 64) { fail fault("bad_value", "`$key` must be 1 to 64 characters from A-Z a-z 0-9 _ -") }
     s
@@ -154,10 +203,21 @@ priv fn get_parent(t: Tree, id: str) -> u32 fails { Fault } {
     }
     let kind = t.slots[p.to_u64()].node.kind
     if kind != Kind.Frame { fail fault("bad_parent", "\"$id\" is a ${kind.text()}; only frames have children") }
+    check_free(t, p)?
+    if t.slots[p.to_u64()].node.part == Part.Set { fail fault("locked", "\"$id\" is a group of variants and only holds them; add one with {\"op\":\"variant_new\",\"from\":\"...\",\"variant\":\"...\"}") }
     p
 }
 
-priv fn room(t: Tree, nodes: u64, bytes: u64) fails { Fault } {
+priv fn get_name(j: std.json.DocNode) -> str fails { Fault } {
+    if j.get("name") is .Some(v) { get_text("name", v)? } else { "" }
+}
+
+/// `true` in an optional flag.
+pub fn get_flag(j: std.json.DocNode, key: str) -> bool fails { Fault } {
+    if j.get(key) is .Some(v) { get_bool(key, v)? } else { false }
+}
+
+pub fn room(t: Tree, nodes: u64, bytes: u64) fails { Fault } {
     if t.count() + nodes > MAX_NODES { fail fault("limit", "a document holds at most $MAX_NODES nodes; it has ${t.count()}") }
     if t.bytes + bytes > MAX_BYTES { fail fault("limit", "a document holds at most $MAX_BYTES bytes of names and texts") }
 }
@@ -221,7 +281,7 @@ priv fn create(mut t: Tree, mut job: Job, j: std.json.DocNode, at: u64, strict: 
     let it = j.fields()
     while it.next(j) is .Some(f) {
         let k = f.key_str()
-        if k == "id" || k == "type" || k == "parent" { continue }
+        if k == "id" || k == "type" || k == "parent" || k == "component" || k == "variant" || k == "source" || k == "overrides" { continue }
         if !n.set_field(k, f.value)? {
             fail fault("bad_request", "unknown node field `${cut(k)}`; children are created with their own op and `parent`. Fields: id, type, parent, $FIELDS")
         }
@@ -232,39 +292,119 @@ priv fn create(mut t: Tree, mut job: Job, j: std.json.DocNode, at: u64, strict: 
         if t.find(id).is_some() { fail fault("duplicate_id", "the id \"$id\" already exists") }
     }
     n.id = id.clone()
+    read_link(j, mut n, mut job)?
     room(t, 1, n.bytes())?
     job.exec(mut t, .Insert { node: move n, parent: parent, at: at })
     id
+}
+
+/// `component`, `variant`, `source` and `overrides`. Only a main component on its own is complete at
+/// once; the others wait in `job.links` for the rest of the nodes.
+priv fn read_link(j: std.json.DocNode, mut n: Node, mut job: Job) fails { Fault } {
+    let part = match (if j.get("component").is_some() { need_str(j, "component")? } else { "" }) {
+        "" => Part.None
+        "main" => Part.Main
+        "set" => Part.Set
+        _ => fail fault("bad_value", "`component` must be \"main\", \"set\" or \"\"")
+    }
+    let source: str = if j.get("source").is_some() { need_str(j, "source")? } else { "" }
+    let variant: str = if j.get("variant").is_some() { need_str(j, "variant")? } else { "" }
+    if source != "" && !valid_name(source, 64) { fail fault("bad_value", "`source` must be the id of a node") }
+    let own: u64 = 0
+    if j.get("overrides").is_some() {
+        for k in need_str(j, "overrides")?.split(" ") {
+            if k == "" { continue }
+            let i = field_at(k)
+            if i == FIELD_COUNT { fail fault("bad_value", "`overrides`: there is no field \"${cut(k)}\"") }
+            own = own | (1u64 << i)
+        }
+    }
+    if part != Part.None && n.kind != Kind.Frame { fail fault("bad_value", "only a frame can be a component") }
+    if source == "" && variant == "" && part != Part.Set {
+        n.part = part
+        return
+    }
+    if source == "" { own = 0 }
+    if variant != "" { variant = join_variant(read_variant(variant)?) }
+    job.links.push(Link { id: n.id.clone(), source: source, own: own, part: part, variant: variant })
 }
 
 priv fn update(mut t: Tree, mut job: Job, op: std.json.DocNode) -> str fails { Fault } {
     let s = need_node(t, op)?
     let .Some(set) = op.get("set") else { fail fault("bad_request", "`set` is missing: {\"op\":\"update\",\"id\":\"...\",\"set\":{\"x\":10}}") }
     if !set.is_object() { fail fault("bad_request", "`set` must be an object of fields") }
+    change(mut t, mut job, s, set)?
+    t.id_of(s)
+}
+
+/// Sets the fields of a node. In an instance, what differs from the component becomes its own.
+priv fn change(mut t: Tree, mut job: Job, s: u32, set: std.json.DocNode) fails { Fault } {
     let n = t.slots[s.to_u64()].node.clone()
+    let keys: u64 = 0
     let it = set.fields()
     while it.next(set) is .Some(f) {
         let k = f.key_str()
         if k == "id" || k == "type" { fail fault("bad_request", "`$k` cannot change; delete the node and create another") }
         if k == "parent" { fail fault("bad_request", "`parent` changes with {\"op\":\"move\",\"id\":\"...\",\"parent\":\"...\"}") }
+        if k == "variant" {
+            n.variant = new_combination(t, s, need_str(set, "variant")?)?
+            continue
+        }
         if !n.set_field(k, f.value)? { fail fault("bad_request", "unknown node field `${cut(k)}`. Fields: $FIELDS") }
+        if n.source != "" { keys = keys | (1u64 << field_at(k)) }
     }
+    if n.source != "" { note_own(t, mut n, keys, is_root(t, s)) }
     check_node(t, n, t.slots[s.to_u64()].parent, set.get("sizeW").is_some(), set.get("sizeH").is_some())?
     room(t, 0, n.bytes())?
-    let id = n.id.clone()
-    if n != t.slots[s.to_u64()].node { job.exec(mut t, .Change { node: move n }) }
+    let named = n.name != t.slots[s.to_u64()].node.name
+    put_node(mut t, mut job, move n)
+    if named && t.linked > 0 { name_group(mut t, mut job, s) }
+}
+
+/// A new instance; `overrides` names its layers by the ids of the component.
+priv fn instance(mut t: Tree, mut job: Job, op: std.json.DocNode) -> str fails { Fault } {
+    let main = choose_variant(t, need_main(t, need_str(op, "component")?)?, op)?
+    let id: str = ""
+    if op.get("id") is .Some(v) { id = get_id("id", v)? }
+    if id != "" && t.find(id).is_some() { fail fault("duplicate_id", "the id \"$id\" already exists; choose another or leave `id` out") }
+    let parent = get_parent(t, if op.get("parent").is_some() { need_str(op, "parent")? } else { "" })?
+    let x = if op.get("x") is .Some(v) { get_num("x", v, -MAX_COORD, MAX_COORD)? } else { 0.0 }
+    let y = if op.get("y") is .Some(v) { get_num("y", v, -MAX_COORD, MAX_COORD)? } else { 0.0 }
+    let at = get_index(op)?
+    if id == "" {
+        id = job.fresh(t, "")
+        if t.find(id).is_some() { fail fault("duplicate_id", "the id \"$id\" already exists") }
+    }
+    let r = place(mut t, mut job, main, id, parent, at, x, y)?
+    if op.get("set") is .Some(set) {
+        if !set.is_object() { fail fault("bad_request", "`set` must be an object of fields") }
+        change(mut t, mut job, r, set)?
+    }
+    if op.get("overrides") is .Some(list) {
+        if !list.is_object() { fail fault("bad_request", "`overrides` must be an object: {\"<id of a node of the component>\":{\"text\":\"...\"}}") }
+        let it = list.fields()
+        while it.next(list) is .Some(f) {
+            if !f.value.is_object() { fail fault("bad_request", "`overrides`: each value must be an object of fields") }
+            let s = layer(t, r, f.key_str())?
+            change(mut t, mut job, s, f.value)?
+        }
+    }
     id
 }
 
 priv fn move_node(mut t: Tree, mut job: Job, op: std.json.DocNode) -> str fails { Fault } {
     let s = need_node(t, op)?
     let parent = need_str(op, "parent")?
-    let ps = get_parent(t, parent)?
     let id = t.id_of(s)
+    let reorder = t.linked > 0 && parent != "" && parent == t.id_of(t.slots[s.to_u64()].parent) && !is_inner(t, s)
+    let ps = if reorder { t.slots[s.to_u64()].parent } else { get_parent(t, parent)? }
+    if is_inner(t, s) { check_free(t, s)? }
+    if !reorder && t.slots[s.to_u64()].node.variant != "" { fail fault("locked", "\"$id\" is a variant and stays in its group; separate the group with {\"op\":\"detach\",\"id\":\"...\"}") }
     if ps != NONE && t.inside(ps, s) { fail fault("cycle", "\"$id\" cannot move into itself or one of its descendants") }
     let tall: u64 = 0
     for w in t.walk(s) { tall = std.num.max(tall, w.depth + 1) }
     if t.depth(ps) + tall > MAX_DEPTH { fail fault("limit", "nodes nest at most $MAX_DEPTH levels deep") }
+    check_loop(t, s, ps)?
     let at = get_index(op)?
     let same = t.slots[s.to_u64()].parent == ps
     let count = t.kids_of(ps).len()
@@ -276,12 +416,23 @@ priv fn move_node(mut t: Tree, mut job: Job, op: std.json.DocNode) -> str fails 
 priv fn delete(mut t: Tree, mut job: Job, op: std.json.DocNode) -> str fails { Fault } {
     let s = need_node(t, op)?
     let id = t.id_of(s)
+    remove(mut t, mut job, s, get_flag(op, "detach")?)?
+    id
+}
+
+/// Deletes a node with its content. A component with instances needs `free`, which turns them into
+/// ordinary nodes; the last variant takes its group with it.
+pub fn remove(mut t: Tree, mut job: Job, target: u32, free: bool) fails { Fault } {
+    if is_inner(t, target) { check_free(t, target)? }
+    let up = t.slots[target.to_u64()].parent
+    let last = up != NONE && t.slots[up.to_u64()].node.part == Part.Set && t.kids_of(up).len() == 1
+    let s = if last { up } else { target }
+    if free { free_uses(mut t, mut job, s) } else { check_unused(t, s)? }
     let all = t.walk(s)
     while all.try_pop() is .Some(w) {
         let gone = t.id_of(w.slot)
         job.exec(mut t, .Remove { id: gone })
     }
-    id
 }
 
 /// The copy goes right above the original.
@@ -294,6 +445,15 @@ priv fn duplicate(mut t: Tree, mut job: Job, op: std.json.DocNode) -> str fails 
     }
     let dx = if op.get("dx") is .Some(v) { get_num("dx", v, -MAX_COORD, MAX_COORD)? } else { 0.0 }
     let dy = if op.get("dy") is .Some(v) { get_num("dy", v, -MAX_COORD, MAX_COORD)? } else { 0.0 }
+    let home = t.slots[s.to_u64()].parent
+    if is_inner(t, s) { check_free(t, s)? }
+    if home != NONE && t.slots[home.to_u64()].node.part == Part.Set { fail fault("locked", "\"${t.id_of(s)}\" is a variant; copy it with {\"op\":\"variant_new\",\"from\":\"...\",\"variant\":\"...\"}, or place an instance of it") }
+    copy_tree(mut t, mut job, s, top, dx, dy, false)?
+}
+
+/// Copies a node with its content right above it. What was a main component becomes an instance of
+/// it, unless the copy is to be a component of its own (`main`).
+pub fn copy_tree(mut t: Tree, mut job: Job, s: u32, top: str, dx: f64, dy: f64, main: bool) -> str fails { Fault } {
     let all = t.walk(s)
     let bytes: u64 = 0
     for w in all { bytes += t.slots[w.slot.to_u64()].node.bytes() + 64 }
@@ -302,9 +462,13 @@ priv fn duplicate(mut t: Tree, mut job: Job, op: std.json.DocNode) -> str fails 
     let home = t.id_of(t.slots[s.to_u64()].parent)
     // `path[d]` is the copy at depth d of the branch being walked.
     let path: Vec<str> = []
+    // Depth of the main component being copied.
+    let within: u64 = std.u64.MAX
     for w in all {
-        let n = t.slots[w.slot.to_u64()].node.clone()
         let first = w.depth == 0
+        if w.depth <= within { within = if t.slots[w.slot.to_u64()].node.part == Part.Main && !(first && main) { w.depth } else { std.u64.MAX } }
+        let n = t.slots[w.slot.to_u64()].node.clone()
+        let c = copied(n, within != std.u64.MAX)
         n.id = if first && top != "" { top.clone() } else { job.fresh(t, n.id) }
         if t.find(n.id).is_some() { fail fault("duplicate_id", "the id \"${n.id}\" already exists") }
         if first {
@@ -315,7 +479,11 @@ priv fn duplicate(mut t: Tree, mut job: Job, op: std.json.DocNode) -> str fails 
         path.truncate(w.depth)
         let parent: str = if first { home.clone() } else { path[w.depth - 1].clone() }
         path.push(n.id.clone())
-        job.exec(mut t, .Insert { node: move n, parent: parent, at: if first { at } else { MAX_NODES } })
+        c.id = n.id.clone()
+        c.x = n.x
+        c.y = n.y
+        if first && main { c.part = .Main }
+        job.exec(mut t, .Insert { node: move c, parent: parent, at: if first { at } else { MAX_NODES } })
     }
     path[0].clone()
 }
@@ -385,5 +553,7 @@ pub fn load_tree(file: std.json.DocNode) -> Tree fails { Fault } {
         job.log.clear()
         i += 1
     }
+    let links = std.mem.replace(mut job.links, [])
+    relink(mut t, mut job, links, true)?
     t
 }
