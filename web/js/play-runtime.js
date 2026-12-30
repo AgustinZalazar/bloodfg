@@ -67,6 +67,7 @@
     fit();
     const wide = sheet.offsetWidth >= now.offsetWidth * 0.9;
     layer.classList.toggle('wide', wide);
+    layer.style.paddingTop = wide && sheet.dataset.down ? `${sheet.dataset.down * (parseFloat(sheet.style.zoom) || 1)}px` : '';
     const near = { up: { opacity: 0, transform: 'translateY(24px)' }, down: { opacity: 0, transform: 'translateY(-24px)' }, left: { opacity: 0, transform: 'translateX(24px)' }, right: { opacity: 0, transform: 'translateX(-24px)' } };
     layer.animate([{ background: 'transparent' }, {}], time(r));
     if (r.way !== 'none') sheet.animate([near[r.way] || away(r.way || 'fade', false), {}], time(r));

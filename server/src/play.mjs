@@ -127,6 +127,8 @@ export function buildPlay(engine, doc, start) {
   const waiting = [...new Set([...shown, ...screens.keys()])].filter(id => !byId.get(id).visible);
   if (waiting.length) call({ cmd: 'apply', ops: waiting.map(id => ({ op: 'update', id, set: { visible: true } })) });
   const base = call({ cmd: 'save' }).file;
+  /** @type {Map<string, any>} */
+  const boxes = new Map(call({ cmd: 'resolve' }).nodes.map((/** @type {any} */ n) => [n.id, n]));
 
   // ---- states: each moment is one more export
   /** @type {Map<string, any>} */
@@ -145,8 +147,8 @@ export function buildPlay(engine, doc, start) {
   for (const h of [...hosts.values()]) {
     if (!h.rule.click?.one) continue;
     const set = up(h.main).id;
-    // When both variants say it, the one that opens is the one that leads away from the first variant.
-    if (kids.get(set)?.[0] === h.to.click && rulesOf(h.to.click).some(r => r.when === 'click' && r.what === 'state')) continue;
+    // When both variants say "one", the one that opens is the one that leads away from the first variant.
+    if (kids.get(set)?.[0] === h.to.click && rulesOf(h.to.click).some(r => r.when === 'click' && r.what === 'state' && r.one)) continue;
     for (const s of kids.get(h.node.parent) ?? []) {
       const main = mainOf(s);
       if (!main || up(main)?.id !== set) continue;
@@ -274,6 +276,9 @@ export function buildPlay(engine, doc, start) {
     const box = page.rules.get(0), back = byId.get(id).fill.startsWith('$') ? `var(--${screen.fill.slice(1)})` : screen.fill || '#ffffff';
     const width = parseFloat(box?.get('width') ?? '') || screen.w;
     if (kind === 'layer') root.cls += ' sheet'; else root.cls += ' screen';
+    // A menu drawn inside a screen, under its bar, opens at that height.
+    const down = Math.round((boxes.get(id)?.y ?? 0) - (boxes.get(screenOf(screen).id)?.y ?? 0));
+    if (kind === 'layer' && down > 0) root.attrs['data-down'] = String(down);
     Object.assign(root.attrs, { 'data-w': String(width), 'data-key': id, 'data-back': back });
     if (id !== start && kind === 'screen') root.attrs.hidden = '';
     html.push(kind === 'layer' ? `<div class="layer" hidden>${write(root)}</div>` : write(root));

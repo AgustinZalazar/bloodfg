@@ -43,4 +43,14 @@ test('screens that can be reached, states, panels and nothing that runs from the
   assert.deepEqual(made(transferTest), doc);
 });
 
+test('the variant that is one at a time is the one that the rule with "one" asks for', () => {
+  const ops = [...transferTest, { op: 'update', id: 'row', set: { motion: 'click state [Estado=abierta]' } }, { op: 'update', id: 'row-o', set: { motion: 'click state [Estado=cerrada] one' } }];
+  assert.equal(buildPlay(engine(), made(ops), 'home').html.split('<script>')[0].match(/ data-active/g)?.length, 2);
+});
+
+test('a menu that is part of a screen opens at its height in it', () => {
+  const ops = [...transferTest, { op: 'create', node: { id: 'sheet', type: 'frame', name: 'Hoja', parent: 'help', w: 300, h: 80 } }, { op: 'update', id: 'title', set: { motion: 'click open sheet' } }];
+  assert.match(buildPlay(engine(), made(ops), 'home').html, /data-down="22"/);
+});
+
 test('a frame that is not there is refused', () => assert.throws(() => buildPlay(engine(), made(transferTest), 'nope'), /frame/));
