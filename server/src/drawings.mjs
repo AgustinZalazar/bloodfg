@@ -22,7 +22,7 @@ export const boardId = (/** @type {Node[]} */ nodes) => board(nodes).id;
 /** @param {Node[]} nodes @returns {Drawing[]} */
 export function listDrawings(nodes) {
   const { id } = board(nodes), full = new Set(nodes.map(n => n.parent));
-  return nodes.filter(n => n.parent === id && n.component === 'main').map(n => ({ id: n.id, name: n.name, w: n.w, h: n.h, drawn: full.has(n.id) }));
+  return nodes.filter(n => n.parent === id && n.component === 'main').map(n => ({ id: n.id, name: n.name, w: n.w, h: n.h, drawn: full.has(n.id) || !!n.image }));
 }
 
 /**
@@ -57,13 +57,14 @@ export function reserve(nodes, wanted) {
 
 /** What the agent that draws them all is asked. @param {(Drawing & { what: string })[]} list @param {string} home */
 export function drawTask(list, home) {
-  return `Draw the illustrations that the screens share. Each one is an empty component inside the frame "${home}", and the screens are already placing it: what you draw in the component appears in all of them. So draw them all, one create_nodes for each, starting now.
+  return `Draw the illustrations that the screens share. Each one is an empty component inside the frame "${home}", and the screens are already placing it: what you draw in the component appears in all of them. So draw them all, one after another, starting now.
 ${list.map(d => `- "${d.id}" (${d.w}x${d.h}) ${d.name}${d.what ? `: ${d.what}` : ''}`).join('\n')}
 How:
 - Put the shapes inside the component, with it as parent and x and y from its corner. Set its own fill or gradient as the background (it is gray only while it waits). Do not change its id, its name or its size, and do not make it a layout.
 - They are one series by one hand: the same way of drawing, light, line and level of detail in all, with the tokens of the document. What tells one from another is its subject, clear at a glance.
-- 15 to 40 shapes each, bold and simple: every instance repeats them all, and the screens are waiting. Do not plan them at length. Rects, ellipses, gradients and large icons, back to front, going past the edges where the scene does: the component cuts them. No words in it, unless the subject is a logo or a sign.
-- When two show the same thing in different sizes, draw the largest and make the others with scale_drawing: do not draw it again.
+- Paint each one with paint_image, in the size of its component, and put the id in "image" of the component, with update_nodes: it is one layer, and paths and textures give it life. Use the same texture, size and amount in all. Only a flat, simple mark (a logo, a sign) is made of shapes, at most 40 of them, and only that has words.
+- The screens are waiting: do not plan them at length.
+- When two show the same thing in different sizes, draw the largest and use the same image in the others, or scale_drawing if it is made of shapes: do not draw it again.
 - Do not touch the screens. Look at the frame "${home}" once with view_design when all are done, not at the page.`;
 }
 
@@ -79,7 +80,7 @@ export function scaled(nodes, from, to) {
   if (from === to || a.type !== 'frame' || b.type !== 'frame') return 'give two different frames';
   if (b.source) return `"${to}" is an instance: give the component that it follows, "${b.source}"`;
   for (const [x, y] of [[a, to], [b, from]]) for (let p = byId.get(x.parent); p; p = byId.get(p.parent)) if (p.id === y) return 'one is inside the other';
-  if (!nodes.some(n => n.parent === from)) return `"${from}" is still empty: draw it first`;
+  if (!a.image && !nodes.some(n => n.parent === from)) return `"${from}" is still empty: draw it first`;
   if (!(a.w > 0 && a.h > 0)) return `"${from}" has no size`;
   const k = Math.max(b.w / a.w, b.h / a.h), dx = (b.w - a.w * k) / 2, dy = (b.h - a.h * k) / 2;
   const round = (/** @type {number} */ n) => Math.round(n * 100) / 100, size = (/** @type {number} */ v) => round(v * k);

@@ -419,8 +419,10 @@ const groups = {
       node('tight', '', { x: 300, w: 120, h: 40, fill: '#ffffff' }), node('pill', 'tight', { w: 120, h: 40, fill: '#ffffff', stroke: '#0000ff', strokeW: 4 }),
     ])} }); S.select([])`);
     await p.until('doc().nodes.length === 4'); await sleep(100); await p.shot('clips');
-    const pixels = await p.js(`const c = document.querySelector('#canvas'), k = c.width / c.getBoundingClientRect().width, v = state.viewport;
+    const read = () => p.js(`const c = document.querySelector('#canvas'), k = c.width / c.getBoundingClientRect().width, v = state.viewport;
       return [[4, 196], [196, 196], [100, 196], [30, 170], [360, 1], [360, 3], [360, 6], [301, 20], [419, 20], [360, 39]].map(([x, y]) => [...c.getContext('2d').getImageData((x * v.z + v.x) * k, (y * v.z + v.y) * k, 1, 1).data].slice(0, 3).join())`);
+    let pixels = await read(); // a busy computer paints later
+    for (let i = 0; i < 30 && pixels[3] !== '255,0,0'; i++) { await sleep(100); pixels = await read(); }
     const [left, right, ...rest] = pixels, red = '255,0,0', blue = '0,0,255';
     // Behind them is the desk, grey and shaded by the sheets, so both corners need not be equal.
     for (const c of [left, right]) { const v = c.split(',').map(Number); assert.ok(Math.max(...v) - Math.min(...v) < 20, 'the round parent cuts the corners of its child: ' + c); }

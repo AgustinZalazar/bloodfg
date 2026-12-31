@@ -21,6 +21,8 @@ export function summarize(tool, input) {
       case 'edit_components': return [...new Set(list(i.changes).map(c => c?.action))].join(', ');
       case 'move_node': return `${i.id} into ${i.parent || 'the page'}`;
       case 'share_work': return list(i.tasks).map(t => t?.name ?? t?.agent).filter(Boolean).join(', ');
+      case 'paint_image': return String(i.name ?? '');
+      case 'look_at_site': return String(i.url ?? '');
       case 'reserve_drawings': return names(i.drawings) + (list(i.drawings).length > 3 ? '...' : '');
       case 'scale_drawing': return `${i.from} into ${i.to}`;
       case 'read_skill': return String(i.name ?? '');

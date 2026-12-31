@@ -18,6 +18,8 @@ import { skillText } from './guides.mjs';
 import { buildPlay, playPolicy, RUNTIME } from './play.mjs';
 import { embed } from '../../web/js/fonts.js';
 import { Workspace } from './workspace.mjs';
+import { paintJob } from './painting.mjs';
+import { allowed, lookAt, SiteError } from './site.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MAX_BROWSER = 64 * 1024 * 1024;
@@ -33,7 +35,8 @@ const AGENT_COMMANDS = { apply: 'target', doc: 'target', resolve: 'target', expo
  * @param {string} [o.webDir]
  * @param {() => import('./engine.mjs').RawEngine} [o.createEngine] tests only; the default is engine/dist/engine.wasm
  * @param {import('./adapters.mjs').Adapter[]} [o.adapters]
- * @param {() => Promise<import('./render.mjs').Link>} [o.connect] the browser that draws the pictures for the AIs; the default is an installed one
+ * @param {(network?: boolean) => Promise<import('./render.mjs').Link>} [o.connect] the browser that draws the pictures for the AIs; the default is an installed one
+ * @param {(host: string) => Promise<boolean>} [o.reach] tests only: the hosts that an AI may look at
  * @param {number} [o.runTimeoutMs]
  * @param {number} [o.idleMs] how long an AI that finished waits for the next request
  * @param {number} [o.closeMs] how long an open project that nobody uses waits
@@ -183,6 +186,28 @@ export async function startServer(o = {}) {
       } catch (e) {
         if (!(e instanceof RenderError)) console.error(e);
         return json(200, fail('no_picture', e instanceof RenderError ? e.message : 'The picture could not be drawn. Rely on inspect_layout instead.'));
+      }
+    }
+    // The AI of a draft paints a picture for it: see painting.mjs.
+    if (url === '/api/paint' && session) {
+      const asked = paintJob(await readJson(req, MAX_AGENT));
+      if ('error' in asked) return json(200, asked.error);
+      try {
+        const { webp, look } = await renderer.paint(asked.job), added = session.project.assets.add(Buffer.from(webp, 'base64'), asked.name);
+        return json(200, added.ok ? { ok: true, id: /** @type {any} */ (added).id, w: asked.job.w, h: asked.job.h, look } : added);
+      } catch (e) {
+        if (!(e instanceof RenderError)) console.error(e);
+        return json(200, fail('no_picture', e instanceof RenderError ? e.message : 'The picture could not be painted. Design without it.'));
+      }
+    }
+    // The AI of a draft looks at a site that the person wrote in the chat: { url }. See site.mjs.
+    if (url === '/api/site' && session) {
+      try {
+        const page = allowed((await readJson(req, 10_000))?.url, session.project.agents.said(session.draft, agent));
+        return json(200, { ok: true, url: page, ...await lookAt(page, o.connect, o.reach) });
+      } catch (e) {
+        if (!(e instanceof SiteError || e instanceof RenderError)) console.error(e);
+        return json(200, fail('no_site', e instanceof SiteError || e instanceof RenderError ? e.message : 'The page could not be seen.'));
       }
     }
     // The person adds a picture (the body is the file), or an AI asks which ones there are.

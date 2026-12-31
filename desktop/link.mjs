@@ -10,6 +10,10 @@ export async function windowLink() {
   });
   const { webContents } = w, { debugger: cdp } = webContents;
   webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // It may show a page of the web that the person gave as a reference: see server/src/site.mjs.
+  webContents.setAudioMuted(true);
+  webContents.session.setPermissionRequestHandler((_, what, answer) => answer(false));
+  webContents.session.removeAllListeners('will-download').on('will-download', e => e.preventDefault());
   /** @type {import('../server/src/render.mjs').Link} */
   const link = {
     isPage: true, onmessage: () => {}, onclose: () => {},
