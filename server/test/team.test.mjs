@@ -6,6 +6,7 @@ import path from 'node:path';
 import { bearer, client, engines, here, open, serve, session, tmp } from './helpers.mjs';
 import { describe, describeTeam } from '../src/context.mjs';
 import { dropGuide, guidesText, putGuide, readGuides, skillText } from '../src/guides.mjs';
+import { boardId, reserve, scaled } from '../src/drawings.mjs';
 import { EngineHost } from '../src/engine.mjs';
 import { LivePreview } from '../src/live.mjs';
 
@@ -70,6 +71,34 @@ test('what cannot be shared says why, and changes nothing', async t => {
   const { token } = await session(app), r = await fetch(`${app.url}/api/share`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ tasks: two }) });
   assert.match((await r.json()).error.message, /no request to share/);
   for (const more of [{ agent: 'a1' }, { draft: 'nope', agent: 'a1' }]) assert.equal((await c.send({ t: 'agent_run', provider: 'fake', prompt: 'x', ...more })).error.code, 'unknown_target');
+});
+
+test('a picture on several screens is drawn once, by one agent, and the instances fill by themselves', async t => {
+  const { c } = await setup(t), places = [{ name: 'Inicio', screen: 'one', task: 'env a' }, { name: 'Lista', screen: 'two', task: 'env b' }];
+  const r = await share(c, places, {}, 'share drawings'); await Promise.all([c.ended(r.run), ...['a1', 'a2', 'a3'].map(a => over(c, r.draft, a))]);
+  assert.deepEqual(c.seen.filter(m => m.t === 'team').at(-1).agents[0], { id: 'a1', name: 'Dibujos', screen: 'drawings' });
+  const [said, filled] = of(c, r.draft, 'a1').filter(e => e.k === 'text').map(e => e.text);
+  assert.match(said, /"pic" \(384x260\) Lenga: red hills\n- "pic-big" \(1200x600\)/); assert.match(filled, /"filled":"pic-big"/);
+  const doc = async () => (await c.cmd({ cmd: 'doc', target: r.draft })).nodes, at = (nodes, parent) => nodes.filter(n => n.parent === parent).map(n => [n.x, n.y, n.w, n.h]);
+  let nodes = await doc(); assert.deepEqual(at(nodes, 'pic-big'), [[31.25, -43.75, 312.5, 156.25]]); assert.ok(nodes.find(n => n.id === 'drawings').y + 600 < 0, 'over the screens');
+  // Each one asks for the same picture: the second gets that of the first, and it fills later.
+  const need = async (agent, d) => { const n = of(c, r.draft, agent).filter(e => e.k === 'done').length; await run(c, `need ${JSON.stringify({ drawings: [d] })}`, { draft: r.draft, agent }); await over(c, r.draft, agent, n + 1); return JSON.parse(of(c, r.draft, agent).filter(e => e.k === 'text').at(-1).text); };
+  const first = await need('a2', { id: 'a2-map', name: 'El mapa', w: 300, h: 200, what: 'x' }); assert.deepEqual(first.made, ['a2-map']); assert.match(first.next, /yours to draw/);
+  const second = await need('a3', { id: 'a3-map', name: 'el MAPA', w: 300, h: 200, what: 'x' }); assert.deepEqual([second.made, second.same], [[], [{ asked: 'a3-map', use: 'a2-map' }]]);
+  assert.deepEqual((await need('a3', { id: 'a3-map', name: 'El mapa', w: 90, h: 60, what: 'x' })).sizes, [{ id: 'a3-map', from: 'a2-map' }]);
+  const op = async (...ops) => assert.ok((await c.cmd({ cmd: 'apply', target: r.draft, label: 'x', ops })).ok);
+  await op({ op: 'instance', component: 'a2-map', id: 'here', parent: 'one' }, { op: 'instance', component: 'a2-map', id: 'there', parent: 'two' });
+  await op({ op: 'create', node: { id: 'road', type: 'rect', parent: 'a2-map', w: 7 } });
+  nodes = await doc(); for (const p of ['here', 'there']) assert.equal(nodes.find(n => n.parent === p).source, 'road');
+});
+
+test('drawings: what cannot be reserved or copied says why', () => {
+  const f = (id, parent, more) => ({ id, type: 'frame', name: id, parent, x: 0, y: 0, w: 10, h: 10, layout: 'none', source: '', component: '', ...more });
+  const nodes = [f('drawings', '', { layout: 'row' }), f('pic', 'drawings', { component: 'main' }), f('sun', 'pic'), f('void', 'drawings', { component: 'main' }), f('copy', '', { source: 'pic' })];
+  const d = { id: 'n', name: 'New', w: 10, h: 10 }; assert.deepEqual(reserve(nodes, [d]).made, ['n']); assert.equal(boardId([f('drawings', 'x')]), 'drawings-2');
+  for (const [w, re] of [[[], /list of 1/], [[{ ...d, id: 'a b' }], /it needs/], [[{ ...d, name: '--' }], /it needs/], [[{ ...d, w: 0 }], /it needs/], [[{ ...d, id: 'sun' }], /already in use/], [[d, { ...d, name: 'Other' }], /already in use/]]) assert.match(reserve(nodes, w).error, re);
+  assert.deepEqual(reserve(nodes, [d, { ...d, id: 'm' }]).same, [{ asked: 'm', use: 'n' }]);
+  for (const [a, b, re] of [['zz', 'pic', /no node "zz"/], ['pic', 'pic', /two different/], ['pic', 'sun', /inside/], ['void', 'pic', /still empty/], ['pic', 'copy', /is an instance/]]) assert.match(scaled(nodes, a, b), re);
 });
 
 test('what one agent writes does not hide or drop what another one is writing', async () => {

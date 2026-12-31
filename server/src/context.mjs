@@ -107,6 +107,7 @@ export function describeTeam(team, agent, working) {
   return `[You are the agent ${me.id}, "${me.name}", one of several that work at the same time in this draft. The main agent laid the common base: tokens, components and the frames of the screens.
 - ${me.screen ? `Your part is inside the frame "${me.screen}". It exists already, with what the main agent put in it: fill it, and give it sizeH "hug" if its content is longer than the screen.` : 'Do only your part.'} Leave the other screens to their agents.
 - Place the components that exist with create_instances instead of drawing them again. Change a component or a token only if the person asks you to: it changes the screens of everybody. If you miss a color, add a token.
+- A picture made of shapes that shows something that has a name (a product, a room, a place, a person, a map, a logo) must be the same on every screen. If there is a component for it, in the frame of the drawings, place its instance and never draw another one, even if it is still an empty gray box: one agent is drawing them, and it fills by itself. If there is none and another screen may show it too, call reserve_drawings before you draw it: it tells you whether somebody has done it.
 - Start every id that you create with "${me.id}-": without it, it can clash with one of the others.
 - Every screen exists already, so "click go <id>" can lead to any of them. What is inside the others may be half done.
 - Give inspect_layout and view_design the id of your part, not the whole page.${others ? `\nThe others:\n${others}` : ''}]`;

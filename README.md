@@ -46,7 +46,7 @@ En las propiedades de una capa, «Movimiento» dice qué hace: ir a otra pantall
 
 La IA trabaja en un borrador; el original no cambia hasta que lo aceptas.
 
-**Varios agentes a la vez.** Si pides varias pantallas, el agente principal arma la base (colores, componentes) y reparte el resto: cada agente dibuja su pantalla al mismo tiempo que los demás. En el panel ves qué hace cada uno; toca uno para hablar con él y pedirle cambios sobre lo suyo. Trabajan cuatro a la vez y los demás esperan su turno. Termina antes, pero gasta más de tu suscripción; se apaga en el menú del agente, «Repartir lo grande entre varios agentes».
+**Varios agentes a la vez.** Si pides varias pantallas, el agente principal arma la base (colores, componentes) y reparte el resto: cada agente dibuja su pantalla al mismo tiempo que los demás. En el panel ves qué hace cada uno; toca uno para hablar con él y pedirle cambios sobre lo suyo. Las ilustraciones que aparecen en más de una pantalla las hace un solo agente, «Dibujos», y todas usan la misma: si la cambias, cambia donde esté en ese tamaño, y los otros tamaños se los pides a «Dibujos». Trabajan cuatro a la vez y los demás esperan su turno. Termina antes, pero gasta más de tu suscripción; se apaga en el menú del agente, «Repartir lo grande entre varios agentes».
 
 **Reglas y skills.** En «Reglas», arriba del panel, escribes lo que la IA tiene que respetar, en todos los proyectos o solo en uno. Una regla va con cada pedido. Una skill es una guía más larga que la IA lee solo cuando le sirve; puedes importar archivos SKILL.md. Se guardan en `data/design.json` y en la carpeta de cada proyecto.
 
