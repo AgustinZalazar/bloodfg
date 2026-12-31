@@ -17,6 +17,7 @@ import { NODE, execShort, findCommand, guardRun, killTree, start } from './proc.
 import { DESIGN_GUIDE, SHARE_GUIDE } from './design-guide.mjs';
 import { shortName, summarize } from './summary.mjs';
 import { readerFor } from './live.mjs';
+import { boardId, drawTask, listDrawings, reserve } from './drawings.mjs';
 
 const MCP_SCRIPT = fileURLToPath(new URL('./mcp-stdio.mjs', import.meta.url));
 const MAX_PROMPT = 50_000;
@@ -29,8 +30,8 @@ const LOGIN_MS = 10 * 60_000; // a sign-in is not checked again for this long; t
 
 /**
  * @typedef {import('./adapters.mjs').Adapter} Adapter
- * @typedef {{ provider: string, session: string, dir: string, selection: string[], worker?: Worker, told?: string, asked?: Input & { a: Adapter, cmd: Cmd } }} Conversation
- *   told: the rules and skills it knows; asked: its last request
+ * @typedef {{ provider: string, session: string, dir: string, selection: string[], worker?: Worker, told?: string, briefs?: Map<string, string>, asked?: Input & { a: Adapter, cmd: Cmd } }} Conversation
+ *   told: the rules and skills it knows; briefs: what the drawings that it reserved must show; asked: its last request
  * @typedef {{ file: string, args: string[] }} Cmd
  * @typedef {{ prompt: string, model: string, selection: string[], task?: string, alone?: boolean, whole?: string }} Input
  *   alone: must not be shared; whole: the request of the person of which `prompt` is a part
@@ -99,6 +100,8 @@ export class AgentManager {
    * @param {(id: string, label: string) => any} o.newDraft
    * @param {(draft: string) => import('./drafts.mjs').Agent[]} o.team the agents of a draft, without the main one
    * @param {(draft: string, agent: import('./drafts.mjs').Agent) => void} o.addAgent
+   * @param {(draft: string) => any[]} o.nodes
+   * @param {(draft: string, label: string, ops: any[]) => any} o.apply
    * @param {(draft: string, node: string) => boolean} o.screen whether that is a top-level frame of the draft
    * @param {(run: string, draft: string, agent: string, ev: any) => void} o.emit
    * @param {(draft: string, agent: string) => string[]} [o.earlier] what was asked to it before the current request
@@ -256,11 +259,30 @@ export class AgentManager {
   }
 
   /**
-   * The main agent of a draft, while it works, hands parts of its request to others: to new ones, or
-   * to the ones there are. All or nothing.
-   * @param {string} draft @param {any} tasks [{ name, task, screen? } | { agent, task }]
+   * Makes room for drawings that several screens show, or says which ones exist already. Those of the
+   * main agent are drawn when it shares the work, by one agent; any other agent draws its own.
+   * @param {string} draft @param {string} agent @param {any} wanted see drawings.mjs
    */
-  share(draft, tasks) {
+  reserve(draft, agent, wanted) {
+    if (!this.working(draft, agent)) return fail('bad_request', 'There is no request going on.');
+    const res = reserve(this.o.nodes(draft), wanted);
+    if ('error' in res) return fail('bad_value', res.error);
+    if (res.ops.length) {
+      const done = this.o.apply(draft, 'Reserve drawings', res.ops);
+      if (!done.ok) return done;
+    }
+    const conv = this.conversations.get(keyOf(draft, agent));
+    if (conv) for (const d of wanted) if (res.made.includes(d.id)) (conv.briefs ??= new Map()).set(d.id, d.what ?? '');
+    return { ok: true, made: res.made, same: res.same, sizes: res.sizes, all: listDrawings(this.o.nodes(draft)) };
+  }
+
+  /**
+   * The main agent of a draft, while it works, hands parts of its request to others: to new ones, or
+   * to the ones there are, and the drawings that wait to one more. All or nothing.
+   * @param {string} draft @param {any} tasks [{ name, task, screen? } | { agent, task }]
+   * @param {any} [drawings] ids of the drawings that the screens share
+   */
+  share(draft, tasks, drawings = []) {
     const bad = (/** @type {string} */ message, code = 'bad_request') => fail(code, message);
     const lead = [...this.runs.values()].find(r => r.draft === draft && !r.agent && !r.waiting), asked = this.conversations.get(draft)?.asked;
     if (!lead || !asked) return bad('There is no request to share.');
@@ -281,6 +303,17 @@ export class AgentManager {
     }
     const fresh = tasks.filter(t => t.agent === undefined);
     if (tasks.length === 1 && fresh.length) return bad('A single task is not worth sharing. Do it yourself.');
+    const nodes = this.o.nodes(draft), known = listDrawings(nodes), home = boardId(nodes);
+    const lost = Array.isArray(drawings) ? drawings.find(d => !known.some(k => k.id === d)) : '';
+    if (lost !== undefined) return bad(`"drawings": there is no drawing "${String(lost).slice(0, 64)}". Make room for it first with reserve_drawings.${known.length ? ` There are: ${known.map(k => k.id).join(', ')}.` : ''}`, 'unknown_node');
+    // One hand for all of them: the agent that drew before, if it is free, or a new one.
+    const briefs = this.conversations.get(draft)?.briefs, blank = known.filter(k => !k.drawn && (briefs?.has(k.id) || drawings.includes(k.id)));
+    if (blank.length) {
+      const artist = team.find(x => x.screen === home && !used.has(x.id) && !this.working(draft, x.id));
+      const task = drawTask(blank.map(k => ({ ...k, what: briefs?.get(k.id) ?? '' })), home), first = artist ? { agent: artist.id, task } : { name: 'Dibujos', screen: home, task };
+      tasks = [first, ...tasks]; // it goes first: the others wait for what it draws
+      if (!artist) fresh.push(first);
+    }
     if (team.length + fresh.length > MAX_TEAM) return bad(`A draft has at most ${MAX_TEAM} agents. Give the task to one of them, with "agent": ${team.map(x => `${x.id} (${x.name})`).join(', ')}.`, 'limit');
     if (this.o.pool.runs.length + tasks.length > MAX_QUEUE) return bad('Too many requests are going on. Do it yourself.', 'limit');
     let n = Math.max(0, ...team.map(x => Number(x.id.slice(1)) || 0));

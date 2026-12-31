@@ -8,6 +8,7 @@ import { inspect } from './inspect.mjs';
 import { ICON_NAMES } from './icons.mjs';
 import { FONT_NAMES, tidy } from './visual.mjs';
 import { compactAll, DATA_NOTE, linksNote, outline, subtree } from './context.mjs';
+import { scaled } from './drawings.mjs';
 import { componentOp, engineNode, instanceOp, makeComponents } from './components.mjs';
 
 const BIG = 150; // nodes; reading more than this at once costs many seconds
@@ -186,13 +187,41 @@ tool('read_skill', 'Read a skill',
 
 if (ROLE === 'main') tool('share_work', 'Share the work',
   'Gives parts of the request to other agents that work at the same time in this draft, one part each. Only for two or more whole screens or pieces of work of that size, after the common base exists: see SHARING THE WORK. They start at once. To ask more of an agent that exists, give "agent" instead of a name.',
-  { tasks: z.array(z.strictObject({
+  { drawings: z.array(id).max(24).describe('Ids of the drawings that you reserved with reserve_drawings: every picture made of shapes that shows the same thing on two screens or more (each product, room, place or person with a picture, a map, a scene, a logo). bloodfg gives them to one agent that draws them all. [] only if no picture is on two screens'),
+    tasks: z.array(z.strictObject({
     name: z.string().min(1).max(60).optional().describe('What it does in one to three words, in the language of the person, who sees it: "Pricing". For a new agent'),
     screen: id.optional().describe('Id of the empty top-level frame that it has to fill'),
     agent: id.optional().describe('An agent that exists already, instead of a new one'),
     task: z.string().min(1).max(8000).describe('Everything it has to know to do its part well'),
   })).min(1).max(8) }, {},
-  async ({ tasks }) => ({ working: (await post('/api/share', { tasks })).agents, next: 'They draw and check their own parts. End now with one sentence; do not wait for them.' }));
+  async ({ tasks, drawings }) => ({ working: (await post('/api/share', { tasks, drawings })).agents, next: 'They draw and check their own parts. End now with one sentence; do not wait for them.' }));
+
+if (ROLE) {
+  tool('reserve_drawings', 'Reserve shared drawings',
+    'Makes an empty component for each picture made of shapes that more than one screen shows, so that it is the same on all of them. If one with that name and size exists already you get its id instead: use that one. Place them with create_instances at once, even while they are empty: they fill by themselves.\nExample: {"drawings":[{"id":"pic-north-gate","name":"North gate","w":384,"h":260,"what":"The iron gate at dusk, seen from the street, a lamp on at its left"}]}',
+    { drawings: z.array(z.strictObject({
+      id, name: z.string().min(1).max(80).describe('What it shows, as anybody would call it, without the size or the screen: "North gate"'),
+      w: z.number().min(1).max(10000), h: z.number().min(1).max(10000).describe('The size at which it is placed. For two sizes that differ, reserve two with the same name'),
+      what: z.string().min(1).max(2000).describe('What is in the picture: subject, view, light, colors (tokens) and what makes it different from the others'),
+    })).min(1).max(24) }, {},
+    async ({ drawings }) => {
+      const { made, same, sizes, all } = await post('/api/drawings', { drawings });
+      const next = [
+        made.length && (ROLE === 'main' ? 'Do not draw the new ones if you will share the work: give their ids to share_work and one agent draws them. If you will not, draw them yourself.' : 'The new ones are yours to draw, inside the component: do it now, others may be waiting for them.'),
+        same.length && 'The ones in "same" exist: use those ids and do not draw them.',
+        'If one in "all" shows what you need with another name, use it and delete yours.',
+      ].filter(Boolean).join(' ');
+      return { made, ...(same.length ? { same } : {}), ...(sizes.length ? { sizes, howSizes: 'Same picture, another size: fill it with scale_drawing when "from" is drawn.' } : {}), all, next };
+    });
+  tool('scale_drawing', 'Copy a drawing in another size', 'Fills a drawing with the picture of another one, scaled to cover it and centered, instead of drawing it again. It replaces what was inside. Use it again if the first one changes.',
+    { from: id.describe('The drawing that is done'), to: id.describe('The one to fill') }, {},
+    async ({ from, to }) => {
+      const ops = scaled((await getDoc()).nodes, from, to);
+      if (typeof ops === 'string') throw new ToolError(`bad_request: ${ops}.`);
+      await apply('Scale a drawing', ops);
+      return { filled: to };
+    });
+}
 
 tool('export_html', 'Export as HTML', 'Returns one frame as standalone HTML and CSS. Only needed when the person asks for code.',
   { id: id.describe('The frame to export') }, { read: true },

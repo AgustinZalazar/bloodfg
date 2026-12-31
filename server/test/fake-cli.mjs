@@ -38,8 +38,19 @@ if (prompt.startsWith('hang')) {
   if (prompt.startsWith('share')) { // lays two screens and gives them away; what follows on the line are the tasks
     const call = async (name, args) => { const r = await c.callTool({ name, arguments: args }); say({ kind: 'text', text: r.content[0].text }); };
     if (!prompt.startsWith('share again')) await call('create_nodes', { nodes: ['one', 'two'].map((id, i) => ({ id, type: 'frame', name: id, x: i * 500, w: 390, h: 800 })) });
-    await call('share_work', { tasks: JSON.parse(prompt.split('\n')[0].replace(/^[^[]*/, '')) });
+    const drawings = prompt.startsWith('share drawings') ? [['pic', 384, 260], ['pic-big', 1200, 600]].map(([id, w, h]) => ({ id, name: 'Lenga', w, h, what: 'red hills' })) : [];
+    if (drawings.length) await call('reserve_drawings', { drawings });
+    await call('share_work', { drawings: drawings.map(d => d.id), tasks: JSON.parse(prompt.split('\n')[0].replace(/^[^[]*/, '')) });
     await c.close(); say({ kind: 'done' }); process.exit(0);
+  }
+  if (prompt.startsWith('need')) { // a picture that another agent may have drawn
+    const r = await c.callTool({ name: 'reserve_drawings', arguments: JSON.parse(prompt.split('\n')[0].slice(4)) });
+    say({ kind: 'text', text: r.content[0].text }); await c.close(); say({ kind: 'done' }); process.exit(0);
+  }
+  if (prompt.startsWith('Draw the illustrations')) {
+    await c.callTool({ name: 'create_nodes', arguments: { nodes: [{ id: 'hill', type: 'frame', name: 'Hill', parent: 'pic', x: 10, y: 20, w: 100, h: 50 }, { id: 'sun', type: 'ellipse', parent: 'hill', x: 4, y: 6, w: 10, h: 10, strokeW: 2 }] } });
+    const r = await c.callTool({ name: 'scale_drawing', arguments: { from: 'pic', to: 'pic-big' } });
+    say({ kind: 'text', text: prompt }); say({ kind: 'text', text: r.content[0].text }); await c.close(); say({ kind: 'done' }); process.exit(0);
   }
   const input = { nodes: [{ type: 'frame', name: 'From fake AI' }] };
   if (prompt.startsWith('stream')) {

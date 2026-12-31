@@ -204,8 +204,13 @@ export async function startServer(o = {}) {
     }
     // What the person had selected when they sent the request that this session is working on.
     if (url === '/api/selection' && session) return json(200, { ok: true, ids: session.project.agents.selection(session.draft, agent) });
-    // The main AI of a draft hands parts of the request to others: { tasks }. See agents.mjs.
-    if (url === '/api/share' && session) return json(200, agent ? fail('forbidden', 'Only the main agent can share the work.') : session.project.agents.share(session.draft, (await readJson(req, MAX_AGENT))?.tasks));
+    // The main AI of a draft hands parts of the request to others: { tasks, drawings? }. See agents.mjs.
+    if (url === '/api/share' && session) {
+      const { tasks, drawings } = await readJson(req, MAX_AGENT) ?? {};
+      return json(200, agent ? fail('forbidden', 'Only the main agent can share the work.') : session.project.agents.share(session.draft, tasks, drawings));
+    }
+    // Room for drawings that several screens show: { drawings }.
+    if (url === '/api/drawings' && session) return json(200, session.project.agents.reserve(session.draft, agent, (await readJson(req, MAX_AGENT))?.drawings));
     // The rules and skills of the person, as a text; or, with { skill }, what that one says.
     if (url === '/api/guides' && session) {
       const { skill } = await readJson(req, 10_000, {}), p = session.project;
