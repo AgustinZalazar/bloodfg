@@ -265,7 +265,7 @@ export function buildPlay(engine, doc, start) {
       }
       const left = rules.filter(r => !plain.includes(r)).map(r => {
         const hit = r.to ? aim(n, r.to) : null;
-        return r.to && !hit ? null : { when: r.when, what: r.what, ...(hit && { key: hit.id }), ...(r.way && { way: r.way }), ...(r.url && { url: r.url }), ...(r.far !== null && { far: r.far }), ...(r.part && { part: r.part }), ms: r.ms, ease: r.ease, wait: r.wait };
+        return r.to && !hit ? null : { when: r.when, what: r.what, ...(hit && { key: hit.id }), ...(r.way && { way: r.way }), ...(r.url && { url: r.url }), ...(r.far !== null && { far: r.far }), ...(r.size !== null && { size: r.size }), ...(r.part && { part: r.part }), ms: r.ms, ease: r.ease, wait: r.wait };
       }).filter(Boolean);
       if (left.length) el.attrs['data-do'] = JSON.stringify(left);
       if (left.some(r => r?.when === 'click')) { el.attrs['data-click'] = ''; if (el.tag !== 'button') Object.assign(el.attrs, { role: 'button', tabindex: '0' }); }

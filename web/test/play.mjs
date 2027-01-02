@@ -115,7 +115,7 @@ try {
       node({ id: 'long', x: 5000, w: 1440, layout: 'col', sizeH: 'hug', fill: '#ffffff' }),
       node({ id: 'bar9', parent: 'long', w: 1440, h: 60, fill: '#dddddd', motion: 'scroll pin' }), node({ id: 'out', parent: 'bar9', w: 90, h: 40, motion: 'click visit https://example.com/a?b=1' }),
       node({ id: 'scene', parent: 'long', w: 1440, h: 3000 }), node({ id: 'stage', parent: 'scene', w: 1440, h: 900, fill: '#000000', motion: 'scroll pin' }),
-      node({ id: 'day', parent: 'stage', w: 1440, h: 900, fill: '#ff0000', motion: 'scroll appear 20-60%' }),
+      node({ id: 'day', parent: 'stage', w: 1440, h: 900, fill: '#ff0000', motion: 'scroll appear 20-60%' }), node({ id: 'plant', parent: 'stage', x: 600, y: 300, w: 200, h: 400, fill: '#00aa00', motion: 'scroll grow 160% 0-50%, mouse follow 20px, loop sway 1000ms, loop drift 1000ms' }),
       node({ id: 'words', parent: 'long', type: 'text', text: 'Una frase que se enciende', fontSize: 60, motion: 'scroll words' }),
       node({ id: 'end', parent: 'long', w: 1440, h: 1200, fill: '#00ff00' }),
     ] });
@@ -124,6 +124,9 @@ try {
     const part = at => js(`(async () => { const s = [...document.querySelectorAll('[data-do]')].find(e => e.dataset.do.includes('appear')), stage = s.parentElement, scene = stage.closest('.rail').parentElement, top = scene.getBoundingClientRect().top + scrollY; scrollTo({ top: top + (scene.offsetHeight * (parseFloat(scene.closest('.screen').style.zoom) || 1) - innerHeight) * ${at}, behavior: 'instant' }); await new Promise(r => setTimeout(r, 120)); return [Math.round(stage.getBoundingClientRect().top), Number(Number(s.style.opacity).toFixed(1))]; })()`);
     assert.equal(await js("(() => { const s = [...document.querySelectorAll('[data-do]')].find(e => e.dataset.do.includes('appear')); return s.parentElement.offsetHeight - s.offsetHeight; })()"), 0);
     assert.deepEqual([await part(0.1), await part(0.4), await part(0.9)], [[0, 0], [0, 0.5], [0, 1]]); await shot('scene');
+    const plant = "[...document.querySelectorAll('[data-do]')].find(e => e.dataset.do.includes('sway'))", moved = () => js(`(() => { const e = ${plant}; return [e.style.scale, e.style.translate, e.getAnimations().filter(a => a.playState === 'running').length]; })()`);
+    assert.deepEqual(await moved(), ['1.6', '', 2]);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2, pointerType: 'mouse' }); await until(`parseFloat(${plant}.style.translate) < -15`); await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 700, y: 400, pointerType: 'mouse' });
     const lit = at => js(`(async () => { const w = [...document.querySelectorAll('.word')]; w[0].scrollIntoView({ block: '${at}', behavior: 'instant' }); await new Promise(r => setTimeout(r, 120)); return [w.length, w.filter(e => Number(e.style.opacity) > 0.9).length]; })()`);
     assert.deepEqual([await lit('end'), await lit('start')], [[5, 0], [5, 5]]);
   });

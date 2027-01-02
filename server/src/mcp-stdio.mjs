@@ -81,8 +81,9 @@ click: go <screen id> | open <frame id> (on top, as a menu or dialog), both with
 click, hover, press: state [Property=value] (an instance changes to that variant and everything that differs is animated; put it on the component. "click state [State=open] one" = only one of its siblings at a time, for tabs and accordions)
 hover, press: lift, grow, shrink, dim (no variant needed)
 load (the screen opens), view (scrolled into view): fade, up, down, left, right, zoom, count (a text counts up to its number)
-loop: left | right (endless band: on the row that holds the logos), float, pulse, spin
-scroll (tied to how far the page is, back and forth): up | down | left | right [120px] (parallax), grow, shrink, appear, fade, words (a text lights up word by word), each with the part of the way in which it happens: "scroll appear 20-45%". scroll pin: a layer stays on the window while its parent, which is 2 to 5 times as high, goes by; then the way of everything inside it goes from 0% when the parent arrives to 100% when it leaves
+loop: left | right (endless band: on the row that holds the logos), float, pulse, spin, sway (rocks from its base: a plant, a flag), drift (comes and goes sideways very slowly: clouds, mist)
+mouse: follow | away [16px] (the layer moves a little with the mouse or against it: depth)
+scroll (tied to how far the page is, back and forth): up | down | left | right [120px] (parallax), grow | shrink [160%], appear, fade, words (a text lights up word by word), each with the part of the way in which it happens: "scroll appear 20-45%". scroll pin: a layer stays on the window while its parent, which is 2 to 5 times as high, goes by; then the way of everything inside it goes from 0% when the parent arrives to 100% when it leaves
 click: visit <https address> (another site, in a new tab)
 Easings: linear, ease, in, out, in-out, spring. Example: "click go pricing left 400ms, hover lift". Default "" (none)`),
   textAlign: z.enum(['left', 'center', 'right']).describe('Only matters when the text is wider than its content or has several lines. Default "left"'),

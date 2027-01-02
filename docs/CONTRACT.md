@@ -75,10 +75,11 @@ Up to 8 rules separated by commas: `<when> <what> [<node> | [<variant>]] [<how>]
 | `click` | `go <node>` (its screen, and the place of the node in it), `open <frame>` (on top), `close`, `back`, `show <node>` (hides the siblings that other rules show), `state [variant]` (again to go back; `one`: only one of its siblings at a time), `next <row>`, `prev <row>` (carousel), `visit <https://…>` (another tab, without access to this one) |
 | `hover`, `press` | `state [variant]`, `lift`, `grow`, `shrink`, `dim` |
 | `load`, `view` | `fade`, `up`, `down`, `left`, `right`, `zoom`, `count` (a text counts up to its first number) |
-| `loop` | `left`, `right` (endless band of its children), `float`, `pulse`, `spin` |
+| `loop` | `left`, `right` (endless band of its children), `float`, `pulse`, `spin`, `sway` (rocks from its base), `drift` (sideways, slowly) |
+| `mouse` | `follow`, `away` |
 | `scroll` | `pin` (stays in the window until its parent ends), `up`, `down`, `left`, `right` (`<n>px`, 80 by default), `grow`, `shrink`, `appear`, `fade`, `words` (a text lights up word by word) |
 
-The rules of `scroll` go with the position of the page, so they have no time but a part of the way, `<a>-<b>%`. Inside something pinned, the way is that of its parent going by; outside, from the moment the layer enters the window until it leaves. A pinned layer as wide as its parent and at least 560 high takes the height of the window. With reduced motion nothing moves, but `appear`, `fade` and `words` still happen, because they carry content.
+The rules of `scroll` go with the position of the page, so they have no time but a part of the way, `<a>-<b>%`. Inside something pinned, the way is that of its parent going by; outside, from the moment the layer enters the window until it leaves. `scroll grow 160%` ends at that size and `scroll shrink 160%` starts from it (125% if it does not say). `mouse follow | away [<n>px]` moves the layer up to that far (16) towards the mouse or against it, and does nothing without one. A pinned layer as wide as its parent and at least 560 high takes the height of the window. With reduced motion nothing moves, but `appear`, `fade` and `words` still happen, because they carry content.
 
 `how` (for `go`, `open`, `show`): `none`, `fade`, `left`, `right`, `up`, `down`, `zoom`. Easings: `linear`, `ease`, `in`, `out`, `in-out`, `spring`. An instance follows the field like any other; with one of its own it still has the `state` rules of its component for the moments it says nothing about. A rule that names a layer of a component means, in an instance, the layer that follows it.
 
