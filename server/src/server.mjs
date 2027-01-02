@@ -295,7 +295,7 @@ export async function startServer(o = {}) {
             case 'cmd': { const p = work.use(page), { res, notify } = p.watch(m.req) ?? p.run(m.req); reply(res); return notify(); }
             case 'agent_run': {
               const p = work.use(page), { res, begin } = await p.agents.run(m);
-              if (res.ok) p.note(res.draft, { run: res.run, ...(m.agent && { agent: m.agent }), prompt: m.prompt });
+              if (res.ok) p.note(res.draft, { run: res.run, ...(m.agent && { agent: m.agent }), prompt: m.prompt, ...(m.attached === true && { parts: p.named(res.draft, m.selection) }) });
               reply(res);
               return begin?.();
             }

@@ -13,7 +13,7 @@ export const MAX_TALK = 400; // entries of one conversation; a draft has one for
 const CLOSED = 'bloodfg was closed while the AI was working. What it drew so far is in the draft.';
 
 /**
- * @typedef {{ run: string, at: number, agent?: string, prompt?: string, ev?: any }} Talk
+ * @typedef {{ run: string, at: number, agent?: string, prompt?: string, parts?: { id: string, name: string }[], ev?: any }} Talk
  * @typedef {{ id: string, name: string, screen: string }} Agent one that works beside the main one; `screen` is the frame it was given, or ""
  * @typedef {object} Record
  * @property {string} id

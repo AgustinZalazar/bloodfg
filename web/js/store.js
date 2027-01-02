@@ -18,6 +18,7 @@ export const state = {
   view: 'main',
   selection: new Set(),
   scope: '',              // entered frame
+  attached: [],           // ids of the layers added to the chat, see attach.js
   tool: 'select',
   marks: true,
   preview: new Map(),     // id -> {dx, dy, w?, h?, fill?, ...} shown until the engine answers

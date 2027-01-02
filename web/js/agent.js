@@ -4,6 +4,7 @@ import { state, on, emit, doc, atWork, talkKey, pathOf, selected, send, cmd, syn
 import { el, icon, menu, plural } from './dom.js';
 import { reveal, fit, viewRect } from './canvas.js';
 import { union, contains } from './geometry.js';
+import { attached, loose, attach, detach, chips, sentChips } from './attach.js';
 import { inUse, openGuides, watchGuides } from './guides.js';
 
 const KEY = 'bloodfg.agent';
@@ -57,7 +58,7 @@ export function initAgent(host) {
   watchGuides(() => { const n = inUse(); $.guides.textContent = n ? `Reglas · ${n}` : 'Reglas'; $.guides.setAttribute('aria-label', `Reglas y skills${n ? `, ${n} en uso` : ''}`); });
   on('view drafts', () => { forget(); asking = null; members(); thread(); review(); contextLine(); buttons(); });
   on('diff', review);
-  on('selection doc', contextLine);
+  on('selection doc attached', contextLine);
   on('doc', () => { if (!current() && blank !== !doc()?.nodes.length) thread(); });
   on('agent-event', event);
   on('talks', replay);
@@ -67,6 +68,8 @@ export function initAgent(host) {
   head(); thread(); review(); contextLine(); buttons();
 }
 export const focusPrompt = () => $.prompt.focus();
+/** Adds the selection to the chat, ready to say what to change. */
+export function attachSelection() { if (attach()) $.prompt.focus(); else notify('Selecciona antes la capa que quieres agregar al chat.'); }
 
 // ---------- provider ----------
 function chooseDefault() {
@@ -118,14 +121,18 @@ function head() {
 
 // ---------- asking ----------
 function contextLine() {
-  const list = selected(), n = list.length;
-  $.context.hidden = !n;
-  if (n) {
-    const names = list.slice(0, 2).map(x => x.name).join(', ') + (n > 2 ? ` y ${n - 2} más` : '');
+  const list = selected(), n = list.length, parts = chips(), more = loose();
+  $.context.hidden = !n && !parts.length;
+  $.context.classList.toggle('with-parts', parts.length > 0);
+  const short = l => l.slice(0, 2).map(x => x.name).join(', ') + (l.length > 2 ? ` y ${l.length - 2} más` : '');
+  const add = more.length > 0 && el('button', { type: 'button', class: parts.length ? 'chip-add' : 'small', 'data-k': 'attach', title: 'Agregar la selección al chat (Mayús+A)', onclick: attachSelection }, parts.length ? [icon('plus'), el('span', {}, short(more))] : 'Agregar');
+  if (parts.length) $.context.replaceChildren(...[...parts, add].filter(Boolean));
+  else if (!n) $.context.replaceChildren();
+  else {
     const box = el('input', { type: 'checkbox', checked: context, onchange: () => { context = box.checked; } });
     // A layer of the screen of another agent: that one knows it better.
     const top = state.view !== 'main' && pathOf(list[0].id)[0], owner = team().find(a => a.screen && a.screen === top);
-    $.context.replaceChildren(...[el('label', { class: 'check' }, box, el('span', {}, `Con la selección: ${names}`)),
+    $.context.replaceChildren(...[el('label', { class: 'check' }, box, el('span', {}, `Con la selección: ${short(list)}`)), add,
       owner && owner !== partner() && el('button', { type: 'button', class: 'small', onclick() { talkTo(owner.id); $.prompt.focus(); } }, `Pedírselo a ${owner.name}`)].filter(Boolean));
   }
 }
@@ -161,8 +168,9 @@ async function submit(text = $.prompt.value.trim(), draft = state.view === 'main
   const agent = draft ? partner()?.id ?? '' : '';
   if (busy || !text || !chosen()?.installed || state.status !== 'online' || (draft && talk(draft, agent).run)) return;
   busy = true; buttons();
-  const who = chosen(), selection = context || task ? selected().map(n => n.id) : [];
-  const r = await send({ t: 'agent_run', provider: who.id, ...(model && { model }), prompt: text, selection, ...(task && { task }), ...(draft && { draft }), ...(agent && { agent }), ...(!share && !agent && { alone: true }) });
+  // What was added to the chat is what it is about; if nothing was, what is selected.
+  const who = chosen(), parts = task ? [] : attached().map(({ id, name }) => ({ id, name })), selection = parts.length ? parts.map(p => p.id) : context || task ? selected().map(n => n.id) : [];
+  const r = await send({ t: 'agent_run', provider: who.id, ...(model && { model }), prompt: text, selection, ...(parts.length && { attached: true }), ...(task && { task }), ...(draft && { draft }), ...(agent && { agent }), ...(!share && !agent && { alone: true }) });
   busy = false; warmed = '';
   if (!r.ok) {
     // Here `conflict` means "already working on that draft", not a clash with main.
@@ -172,13 +180,14 @@ async function submit(text = $.prompt.value.trim(), draft = state.view === 'main
     return buttons();
   }
   if ($.prompt.value.trim() === text) $.prompt.value = '';
+  for (const p of parts) detach(p.id);
   const t = talk(r.draft, agent);
   t.conflict = null; t.provider = who.name; t.last = text; t.task = task;
   // Events may have arrived before this answer: the request goes above them.
   const early = t.early?.run === r.run ? t.early.at : t.items.length;
   if (early < t.items.length) shownTalk = null;
   t.since ||= Date.now();
-  t.items.splice(early, 0, { k: 'user', text });
+  t.items.splice(early, 0, { k: 'user', text, parts });
   if (!t.finished?.has(r.run)) t.run = r.run;
   t.early = undefined; t.fresh = false;
   await setView(r.draft);
@@ -198,10 +207,10 @@ function replay(talks) {
   for (const { draft, agents = [], items } of talks) {
     state.teams.set(draft, agents);
     for (const a of ['', ...agents.map(x => x.id)]) Object.assign(talk(draft, a), { items: [], run: null, waiting: false, result: '', finished: new Set(), early: undefined });
-    for (const { run, agent, ev, prompt, at } of items) {
+    for (const { run, agent, ev, prompt, parts, at } of items) {
       const t = talk(draft, agent);
       t.since ||= at;
-      if (prompt !== undefined) { t.items.push({ k: 'user', text: prompt }); t.last = prompt; } else event({ run, draft, agent, ev, at });
+      if (prompt !== undefined) { t.items.push({ k: 'user', text: prompt, parts }); t.last = prompt; } else event({ run, draft, agent, ev, at });
     }
   }
   shownTalk = null;
@@ -270,7 +279,7 @@ const together = items => items.reduce((list, t) => {
 /** What was said in the drafts that are closed, up to a moment. */
 function past(until = Infinity) {
   return state.past.filter(p => p.at <= until).map(p => {
-    const mine = together(p.items.filter(t => !t.agent)), said = (t, who) => entry(t.prompt !== undefined ? { k: 'user', text: t.prompt } : { k: t.ev.k, text: t.ev.text ?? t.ev.message }, null, who);
+    const mine = together(p.items.filter(t => !t.agent)), said = (t, who) => entry(t.prompt !== undefined ? { k: 'user', text: t.prompt, parts: t.parts } : { k: t.ev.k, text: t.ev.text ?? t.ev.message }, null, who);
     let name = 'Agente';
     const list = mine.flatMap(t => {
       if (t.ev?.k === 'start') { name = providers().find(x => x.id === t.ev.provider)?.name || name; return []; }
@@ -279,7 +288,7 @@ function past(until = Infinity) {
     const parts = p.agents.map(a => ({ a, items: together(p.items.filter(t => t.agent === a.id && (t.prompt !== undefined || t.ev.k === 'text'))) })).filter(x => x.items.length);
     return el('section', { class: 'past', 'data-draft': p.draft }, list,
       parts.length > 0 && el('details', { class: 'parts' }, el('summary', {}, `Lo que dijeron ${plural(parts.length, 'agente', 'agentes')}`),
-        parts.map(({ a, items }) => items.map(t => (t.prompt !== undefined ? entry({ k: 'user', text: `${a.name}: ${t.prompt}` }) : entry({ k: 'text', text: t.ev.text }, null, a.name))))),
+        parts.map(({ a, items }) => items.map(t => (t.prompt !== undefined ? entry({ k: 'user', text: `${a.name}: ${t.prompt}`, parts: t.parts }) : entry({ k: 'text', text: t.ev.text }, null, a.name))))),
       el('p', { class: 'end' }, `${p.accepted ? 'Aceptado' : 'Descartado'} · ${when(p.at)}`));
   });
 }
@@ -296,7 +305,7 @@ function entry(it, i, name) {
   const who = { user: 'Tú', task: 'El agente principal le pidió', text: name || partner()?.name || state.talks.get(shownTalk)?.provider || 'Agente' }[it.k];
   if (it.k === 'task') return el('details', { class: 'entry task', 'data-i': i }, el('summary', {}, el('b', {}, who), el('span', { class: 'peek' }, it.text)), el('span', { class: 'body' }, rich(it.text)));
   const verb = it.k === 'tool' && (VERB[it.name.split('__').at(-1)] || it.name);
-  return el('div', { class: `entry ${it.k}`, ...(i != null && { 'data-i': i }) }, who && el('b', {}, who), verb && el('span', { class: 'verb' }, verb), el('span', { class: 'body' }, it.k === 'text' ? rich(it.text) : it.text));
+  return el('div', { class: `entry ${it.k}`, ...(i != null && { 'data-i': i }) }, who && el('b', {}, who), it.parts?.length > 0 && sentChips(it.parts, state.talks.get(shownTalk)?.draft), verb && el('span', { class: 'verb' }, verb), el('span', { class: 'body' }, it.k === 'text' ? rich(it.text) : it.text));
 }
 
 /** One line that always says what the agent is doing, and for how long. */

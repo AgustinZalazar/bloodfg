@@ -46,6 +46,8 @@ En las propiedades de una capa, «Movimiento» dice qué hace: ir a otra pantall
 
 La IA trabaja en un borrador; el original no cambia hasta que lo aceptas.
 
+**Señalar lo que quieres cambiar.** Selecciona una capa y toca «Agregar al chat» (o Mayús+A). Queda en el chat como una ficha, y puedes sumar varias: llevan un número, así que alcanza con pedir «la 1 más grande y la 2 en verde». También sirve dentro de un borrador.
+
 **Una web de referencia.** Pega el enlace de una web en el pedido y el agente la mira antes de diseñar: su composición, sus letras y sus colores, para llegar a ese nivel sin copiarla. Solo abre las webs que tú escribes en el chat.
 
 **Ilustraciones.** El agente pinta escenas, objetos y fondos con textura (puntos, pinceladas, trama o grano) y quedan como imágenes del proyecto.

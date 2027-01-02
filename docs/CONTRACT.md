@@ -195,8 +195,8 @@ Web to server:
 - `{"t":"cmd","rid":n,"req":{engine command}}`
 - `{"t":"projects","rid":n,"req":{request about projects}}`
 - `{"t":"agents","rid":n}`
-- `{"t":"talks","rid":n}`: what was said in the drafts of the project, for an editor that comes back: `{"ok":true,"talks":[{"draft","agents":[{"id","name","screen"}],"items":[{"run","agent"?,"at","prompt"}|{"run","agent"?,"at","ev"}]}],"past":[…]}`, `past` as in `history.json` (`{"t":"past","past":{…}}` is pushed when a draft is closed), without the `progress` events
-- `{"t":"agent_run","rid":n,"provider":"claude","model":""?,"prompt":"...","selection":["id"],"draft":"id"?,"agent":"a1"?,"alone":true?,"task":"components"?}` (`draft` continues that draft, and the conversation with its main agent or with `agent`; `alone`: it must not share the work; with `task` the request carries the repeated pieces of the selection, or of the whole document, instead of its nodes)
+- `{"t":"talks","rid":n}`: what was said in the drafts of the project, for an editor that comes back: `{"ok":true,"talks":[{"draft","agents":[{"id","name","screen"}],"items":[{"run","agent"?,"at","prompt","parts":[{"id","name"}]?}|{"run","agent"?,"at","ev"}]}],"past":[…]}`, `past` as in `history.json` (`{"t":"past","past":{…}}` is pushed when a draft is closed), without the `progress` events
+- `{"t":"agent_run","rid":n,"provider":"claude","model":""?,"prompt":"...","selection":["id"],"attached":true?,"draft":"id"?,"agent":"a1"?,"alone":true?,"task":"components"?}` (`draft` continues that draft, and the conversation with its main agent or with `agent`; `attached`: the person added those nodes to the chat one by one, in that order, so the AI is told their numbers and the chat keeps them; `alone`: it must not share the work; with `task` the request carries the repeated pieces of the selection, or of the whole document, instead of its nodes)
 - `{"t":"agent_warm","rid":n,"provider","model"?,"draft"?,"agent"?}`: the person is about to ask. Starts the CLI if it can stay open; sends nothing to the model, answers `{"ok":true}` at once and never fails
 - `{"t":"agent_stop","rid":n,"run":"id"}`, or `"draft"` for all its agents
 

@@ -84,11 +84,11 @@ export class Project {
         const { nodes } = this.ask({ cmd: 'doc', target: draft }), n = nodes.find((/** @type {any} */ x) => x.id === node);
         return n?.type === 'frame' && !n.component && !n.source && (!n.parent || nodes.some((/** @type {any} */ x) => x.id === n.parent && !x.parent && !x.component));
       },
-      describe: (draft, agent, selection, prompt, task) => {
+      describe: (draft, agent, selection, prompt, task, attached) => {
         const d = this.engine.call({ cmd: 'doc', target: draft });
         if (!d.ok) return '';
         const team = this.drafts.agents(draft), me = team.find(a => a.id === agent), working = [...this.agents.runs.values()].filter(r => r.draft === draft).map(r => r.agent);
-        return [describeTeam(team, agent, working), describe(d, selection, prompt, task, me?.screen)].filter(Boolean).join('\n\n');
+        return [describeTeam(team, agent, working), describe(d, selection, prompt, task, me?.screen, attached)].filter(Boolean).join('\n\n');
       },
     });
     ready = true;
@@ -178,6 +178,12 @@ export class Project {
   watch(req) {
     const res = req && typeof req === 'object' ? this.live.answer(req) : null;
     return res && { res, notify() {} };
+  }
+
+  /** What the chat shows of the layers of a request, which may be gone later. @param {string} draft @param {string[]} ids */
+  named(draft, ids) {
+    const { nodes } = this.ask({ cmd: 'doc', target: draft });
+    return ids.slice(0, 50).flatMap(id => { const n = nodes.find((/** @type {any} */ x) => x.id === id); return n ? [{ id, name: n.name }] : []; });
   }
 
   /** @param {string} draft @param {any} what `{ run, ev }` or `{ run, prompt }`, with the `agent` if it is not the main one */

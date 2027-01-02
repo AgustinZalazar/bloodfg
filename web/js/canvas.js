@@ -21,9 +21,10 @@ export function initCanvas(host) {
   holder = host;
   canvas = host.querySelector('canvas');
   R = new Overlay(canvas);
+  R.painted = () => emit('painted');
   R.resize();
   new ResizeObserver(() => { R.resize(); placeEditor(); }).observe(canvas);
-  on('doc selection view tool paint diff marks', () => R.paint());
+  on('doc selection view tool paint diff marks attached', () => R.paint());
   on('viewport', () => { R.paint(); placeEditor(); });
   on('tool', cursor);
   on('view', () => { cancel(); finishText(); });
@@ -84,6 +85,8 @@ function cursor(e) {
 }
 function hover(id) { if (R.overlay.hover !== id) { R.overlay.hover = id; R.paint(); } }
 export const hoverLayer = id => hover(id);
+/** Where the selection is on the screen, or null while it is moved, resized or written. */
+export function selectionSpot() { const b = !drag && !state.editing && !state.preview.size && selectionBox(); return b ? G.rectToScreen(state.viewport, b) : null; }
 function selectionBox() { const d = doc(); return d && G.union(R.selectedRects(d)); }
 
 // ---------- picking ----------

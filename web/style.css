@@ -466,6 +466,27 @@ textarea.text-edit, textarea.text-edit:focus, textarea.text-edit:hover {
 .context { padding: 0 8px; font-size: var(--t-small); min-width: 0; border-bottom: 1px solid var(--line); }
 .context .check { display: flex; }
 .context span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.context:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+.context .check { flex: 0 1 auto; min-width: 0; }
+.context .small { margin-left: auto; }
+.context.with-parts { gap: 5px; padding: 4px 4px 9px; max-height: 128px; overflow-y: auto; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 3px 0 6px; }
+.chip, .chip-add { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; height: 26px; font-size: var(--t-small); border-radius: 8px; }
+.chip { background: var(--machine-tint); color: var(--machine); box-shadow: inset 0 0 0 1px var(--machine-line); }
+.chip-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 26px; padding: 0 9px; color: inherit; font-weight: 500; border-radius: 8px; }
+.chip > .chip-name { padding-right: 3px; }
+.chip-name:hover:not(:disabled) { background: var(--machine-line); color: inherit; }
+.chip-name span, .chip-add span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip-name .n { flex: none; min-width: 15px; padding: 0 3px; margin-left: -4px; border-radius: 5px; background: var(--machine-solid); color: var(--on-solid); font: 600 11px/15px var(--face); text-align: center; }
+.chip-off { flex: none; display: grid; place-items: center; width: 24px; height: 26px; padding: 0; color: inherit; border-radius: 8px; }
+.chip-off svg { width: 12px; height: 12px; }
+.chip-add { gap: 5px; padding: 0 9px 0 6px; color: var(--ink-2); border: 1px dashed var(--ink-off); }
+#attach {
+  position: absolute; display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px 0 8px; white-space: nowrap; font-size: var(--t-small); font-weight: 600;
+  background: var(--machine-solid); color: var(--on-solid); border-radius: 9px; box-shadow: var(--lift);
+}
+#attach[hidden] { display: none; }
+#attach:hover { background: var(--machine-deep); }
 .composer-foot { display: flex; align-items: center; gap: 2px; }
 .composer-foot .select {
   display: block; flex: 0 1 auto; max-width: 140px; padding: 0 20px 0 8px; font-size: var(--t-small); color: var(--ink-2); background: no-repeat right 5px center / 12px;

@@ -33,7 +33,7 @@ const LOGIN_MS = 10 * 60_000; // a sign-in is not checked again for this long; t
  * @typedef {{ provider: string, session: string, dir: string, selection: string[], worker?: Worker, told?: string, briefs?: Map<string, string>, asked?: Input & { a: Adapter, cmd: Cmd } }} Conversation
  *   told: the rules and skills it knows; briefs: what the drawings that it reserved must show; asked: its last request
  * @typedef {{ file: string, args: string[] }} Cmd
- * @typedef {{ prompt: string, model: string, selection: string[], task?: string, alone?: boolean, whole?: string }} Input
+ * @typedef {{ prompt: string, model: string, selection: string[], attached?: boolean, task?: string, alone?: boolean, whole?: string }} Input
  *   alone: must not be shared; whole: the request of the person of which `prompt` is a part
  * @typedef {{ id: string, draft: string, agent: string, a: Adapter, cmd: Cmd, input: Input }} Job
  * @typedef {object} Worker a started CLI
@@ -107,7 +107,7 @@ export class AgentManager {
    * @param {() => { asked: string, answered: string }[]} [o.recent] the last drafts that were accepted
    * @param {(draft: string, agent: string) => string[]} [o.earlier] what was asked to it before the current request
    * @param {() => string} [o.guides] the rules and skills of the person
-   * @param {(draft: string, agent: string, selection: string[], prompt: string, task?: string) => string} o.describe what a request should know of the document
+   * @param {(draft: string, agent: string, selection: string[], prompt: string, task?: string, attached?: boolean) => string} o.describe what a request should know of the document
    * @param {number} [o.idleMs]
    * @param {() => number} [o.imageCount] pictures of the project
    * @param {import('./live.mjs').LivePreview} o.live
@@ -203,7 +203,7 @@ export class AgentManager {
    */
   async run(m) {
     const bad = (/** @type {string} */ message, code = 'bad_request') => ({ res: fail(code, message) });
-    const { prompt, model = '', selection = [], provider, task, agent = '', alone } = m;
+    const { prompt, model = '', selection = [], provider, task, agent = '', alone, attached } = m;
     let draft = m.draft;
     const a = this.o.pool.adapters.find(x => x.id === provider);
     if (!a) return bad(`Unknown provider. Use one of: ${this.o.pool.adapters.map(x => x.id).join(', ')}.`);
@@ -234,7 +234,7 @@ export class AgentManager {
         draft = res.id;
         if (s && fits) { this.conversations.set(draft, s.conv); this.spare = null; }
       }
-      const job = this.prepare(draft, agent, a, cmd, { prompt, model, selection, task, alone: alone === true });
+      const job = this.prepare(draft, agent, a, cmd, { prompt, model, selection, attached: attached === true, task, alone: alone === true });
       return { res: { ok: true, run: job.id, draft }, begin: () => this.admit(job, true) };
     } finally {
       this.starting.delete(slot);
@@ -386,7 +386,7 @@ export class AgentManager {
 
   /** @param {Job} job */
   launch({ id, draft, agent, a, cmd, input }) {
-    const { prompt, model, selection, task, alone, whole } = input;
+    const { prompt, model, selection, attached, task, alone, whole } = input;
     const conv = this.conversationOf(draft, agent, a);
     conv.selection = selection.slice(0, 200);
     conv.asked = { ...input, a, cmd };
@@ -444,7 +444,7 @@ export class AgentManager {
       };
       const count = this.o.imageCount?.() ?? 0;
       const images = count ? `\n\n[The project has ${count} image(s) that you can use, added by the person or painted before: call list_images to see them if the design has a place for them.]` : '';
-      const about = this.o.describe(draft, agent, selection, prompt, task);
+      const about = this.o.describe(draft, agent, selection, prompt, task, attached);
       // An AI that did not see them: bloodfg was closed since, or it is another one.
       const earlier = conv.session ? [] : (this.o.earlier?.(draft, agent) ?? []).slice(-10);
       const before = earlier.length ? `\n\n[What the person asked before in this same draft, already answered:\n${earlier.map(p => `- ${p.slice(0, 500)}`).join('\n')}]` : '';

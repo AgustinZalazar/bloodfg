@@ -168,6 +168,8 @@ test('a request carries what it is about', () => {
   const said = describe(doc, [], 'poné el botón "reserva YA" en verde');
   assert.ok(['"btn"', '"lbl"', '"home"', '#111111'].every(x => said.includes(x)) && !said.includes('Nada que ver'), said);
   const picked = describe(doc, ['btn', 'gone'], 'verde'); assert.match(picked, /1 node\(s\) selected/); assert.ok(picked.includes('Reservá ya') && !picked.includes('Nada'));
+  const added = describe(doc, ['lbl', 'btn', 'gone'], 'la 1 más grande', undefined, undefined, true);
+  assert.match(added, /these nodes to the chat.*\n1\. lbl, "Label", inside "Inicio > Reserve button"\n2\. btn, "Reserve button", inside "Inicio"\n/); assert.ok(!added.includes('selected'));
   assert.match(describe({ nodes: [], tokens: {} }, ['a'], 'x'), /empty/);
   const many = [nodes[0], ...Array.from({ length: 900 }, (_, i) => n('t' + i, 'text', 'Fila', 'home', { text: 'Texto largo ' + i }))];
   assert.match(describe({ nodes: many, tokens: {} }, ['home'], 'x'), /call get_selection/); assert.ok(describe({ nodes: many, tokens: {} }, [], 'fila texto largo').length < 14_000);
