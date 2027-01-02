@@ -108,7 +108,7 @@ export class AgentManager {
    * @param {() => string} [o.guides] the rules and skills of the person
    * @param {(draft: string, agent: string, selection: string[], prompt: string, task?: string) => string} o.describe what a request should know of the document
    * @param {number} [o.idleMs]
-   * @param {() => number} [o.imageCount] pictures that the person added
+   * @param {() => number} [o.imageCount] pictures of the project
    * @param {import('./live.mjs').LivePreview} o.live
    */
   constructor(o) {
@@ -256,6 +256,14 @@ export class AgentManager {
     if (first) queue.unshift(entry); else queue.push(entry);
     this.o.pool.pump();
     if (this.runs.get(job.id)?.waiting) this.o.emit(job.id, job.draft, job.agent, { k: 'wait' });
+  }
+
+  /** What the person wrote in the chat of a draft, for its main agent and for this one. @param {string} draft @param {string} agent */
+  said(draft, agent) {
+    return [...new Set(['', agent])].flatMap(a => {
+      const asked = this.conversations.get(keyOf(draft, a))?.asked;
+      return [asked?.whole ?? asked?.prompt ?? '', ...(a ? [] : this.o.earlier?.(draft, a) ?? [])];
+    });
   }
 
   /**
@@ -434,7 +442,7 @@ export class AgentManager {
         failed(outcome.error || lastLines(stderr) || `it ended with code ${code} and no explanation`, code);
       };
       const count = this.o.imageCount?.() ?? 0;
-      const images = count ? `\n\n[The person added ${count} image(s) that you can use: call list_images to see them if the design has a place for them.]` : '';
+      const images = count ? `\n\n[The project has ${count} image(s) that you can use, added by the person or painted before: call list_images to see them if the design has a place for them.]` : '';
       const about = this.o.describe(draft, agent, selection, prompt, task);
       // An AI that did not see them: bloodfg was closed since, or it is another one.
       const earlier = conv.session ? [] : (this.o.earlier?.(draft, agent) ?? []).slice(-10);

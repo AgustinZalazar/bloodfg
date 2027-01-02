@@ -16,12 +16,14 @@ const TIMEOUT_MS = 20_000;
 /** Limits of one picture: an AI does not see more than this anyway. */
 const MAX_W = 1400, MAX_H = 1500, MAX_TILES = 3, MAX_SCALE = 2;
 const MAX_BYTES = 3_500_000;
-const CSP = "default-src 'none'; script-src 'self'; font-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'";
+const CSP = "default-src 'none'; script-src 'self'; font-src 'self'; img-src 'self' blob:; connect-src 'none'; form-action 'none'; base-uri 'none'";
 const HTML = '<!doctype html><meta charset="utf-8"><title>bloodfg</title><script type="module" src="/page.js"></script>';
 const SCRIPT = `import { state } from '/js/store.js';
 import { Renderer } from '/js/render.js';
 import { buildTree } from '/js/tree.js';
 import { imagesFrom } from '/js/images.js';
+import { paintSvg } from '/js/svg-paint.js';
+window.paintSvg = paintSvg;
 window.paintDesign = async ({ nodes, res, tiles, images }) => {
   imagesFrom(images);
   const d = { res, tree: buildTree(nodes), resById: new Map(res.map(n => [n.id, n])) };
@@ -78,8 +80,8 @@ export function tilesFor(b) {
  * @property {() => Promise<void>} close
  */
 
-/** Starts an installed Chrome or Edge. @returns {Promise<Link>} */
-async function installedBrowser() {
+/** Starts an installed Chrome or Edge. @param {boolean} [network] only for site.mjs @returns {Promise<Link>} */
+export async function installedBrowser(network = false) {
   const exe = findBrowser();
   if (!exe) throw new RenderError('No picture: neither Chrome nor Edge was found on this computer. Rely on inspect_layout instead and do not call view_design again.');
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'bloodfg-view-'));
@@ -87,7 +89,7 @@ async function installedBrowser() {
   const child = spawn(exe, [
     '--headless=new', '--remote-debugging-pipe', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-default-apps',
-    '--mute-audio', '--host-resolver-rules=MAP * ~NOTFOUND', 'about:blank',
+    '--mute-audio', ...(network ? ['--window-size=1440,900', '--deny-permission-prompts', '--enable-unsafe-swiftshader'] : ['--host-resolver-rules=MAP * ~NOTFOUND']), 'about:blank',
   ], { env: childEnv(), stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' });
   if (child.pid) guardRun(child);
   const input = /** @type {import('node:stream').Writable} */ (child.stdio[3]), output = /** @type {import('node:stream').Readable} */ (child.stdio[4]);
@@ -144,6 +146,37 @@ export class DesignRenderer {
     return job;
   }
 
+  /**
+   * An SVG as a picture, with a texture. @param {{ svg: string, w: number, h: number, scale: number, texture: string, size: number, amount: number }} o
+   * @returns {Promise<{ webp: string, look: string }>} the picture, and a smaller one for the AI, in base64
+   */
+  paint(o) {
+    const job = this.queue.then(async () => {
+      if (this.closed) throw new RenderError('The server is closing.');
+      clearTimeout(this.idle);
+      try {
+        const page = await this.open();
+        return await page.call('paintSvg', o);
+      } catch (e) {
+        const { message } = /** @type {Error} */ (e);
+        if (/BAD_SVG/.test(message)) throw new RenderError('The SVG is not valid XML: look for unclosed tags, repeated attributes, or a raw & or <.');
+        if (/EMPTY_SVG/.test(message)) throw new RenderError('Nothing can be seen in the SVG: check the viewBox and the fills.');
+        await this.stop();
+        throw e instanceof RenderError && /too long/.test(message) ? new RenderError('It took too long to paint: use fewer or smaller filters, or a smaller size.') : e;
+      } finally {
+        this.rest();
+      }
+    });
+    this.queue = job.catch(() => {});
+    return job;
+  }
+
+  open() { return this.page ??= this.connect().then(link => Page.open(link, this.webDir, this.image)); }
+  rest() {
+    this.idle = setTimeout(() => { this.queue = this.queue.then(() => this.stop()); }, IDLE_MS);
+    this.idle.unref();
+  }
+
   /** @param {any[]} nodes @param {any[]} res @param {string} id @param {string} project */
   async work(nodes, res, id, project) {
     if (this.closed) throw new RenderError('The server is closing.');
@@ -155,11 +188,10 @@ export class DesignRenderer {
     if (!(box.w >= 1 && box.h >= 1)) throw new RenderError(`"${id}" has no size (${box.w}x${box.h}). Fix its size first.`);
     clearTimeout(this.idle);
     try {
-      this.page ??= this.connect().then(link => Page.open(link, this.webDir, this.image));
-      const page = await this.page;
+      const page = await this.open();
       let tiles = tilesFor(box);
       for (let round = 0; ; round++) {
-        const pngs = await page.paint({ nodes, res, tiles, images: project ? `/p/${project}/assets/` : '/assets/' });
+        const pngs = await page.call('paintDesign', { nodes, res, tiles, images: project ? `/p/${project}/assets/` : '/assets/' });
         const bytes = pngs.reduce((/** @type {number} */ a, /** @type {string} */ p) => a + p.length, 0);
         if (bytes <= MAX_BYTES) return tiles.map((t, i) => ({ ...t, png: pngs[i] }));
         if (round === 3) throw new RenderError('The picture is too large. Look at one section at a time with "id".');
@@ -169,8 +201,7 @@ export class DesignRenderer {
       if (!(e instanceof RenderError && /too large/.test(e.message))) await this.stop(); // the next picture starts a new browser
       throw e;
     } finally {
-      this.idle = setTimeout(() => { this.queue = this.queue.then(() => this.stop()); }, IDLE_MS);
-      this.idle.unref();
+      this.rest();
     }
   }
 
@@ -267,12 +298,12 @@ class Page {
     return r.result.value;
   }
 
-  /** @param {{ nodes: any[], res: any[], tiles: any[], images: string }} data @returns {Promise<string[]>} */
-  async paint(data) {
+  /** @param {'paintDesign' | 'paintSvg'} what @param {any} data @returns {Promise<any>} */
+  async call(what, data) {
     // An argument, not source code: the document can never become part of the expression.
     const { result } = await this.send('Runtime.evaluate', { expression: 'window' });
     const r = await this.send('Runtime.callFunctionOn', {
-      objectId: result.objectId, functionDeclaration: 'function (json) { return this.paintDesign(JSON.parse(json)); }',
+      objectId: result.objectId, functionDeclaration: 'function (json) { return this[' + JSON.stringify(what) + '](JSON.parse(json)); }',
       arguments: [{ value: JSON.stringify(data) }], awaitPromise: true, returnByValue: true,
     });
     if (r.exceptionDetails) throw new Error(`Renderer: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
