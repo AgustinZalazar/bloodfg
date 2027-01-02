@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { EngineHost, fail } from './engine.mjs';
 import { Store } from './store.mjs';
 import { DraftFiles, MAX_TALK } from './drafts.mjs';
+import { History } from './history.mjs';
 import { Assets } from './assets.mjs';
 import { LivePreview } from './live.mjs';
 import { AgentManager } from './agents.mjs';
@@ -52,6 +53,7 @@ export class Project {
     });
     const dir = projects.path(id);
     this.drafts = new DraftFiles(dir);
+    this.history = new History(dir);
     this.store = new Store(dir, this.engine, () => { this.drafts.saved(); projects.stat(this.entry); shared.changed(id); });
     this.store.open();
     this.talks = this.drafts.open(this.engine);
@@ -74,6 +76,7 @@ export class Project {
       },
       imageCount: () => this.assets.list().length,
       earlier: (draft, agent) => (this.talks.get(draft) ?? []).filter(t => (t.agent ?? '') === agent).flatMap(t => t.prompt ?? (t.ev?.k === 'task' ? t.ev.text : [])).slice(0, -1),
+      recent: () => this.history.recent(),
       guides: () => { try { return this.guides(); } catch (e) { console.error(`Project ${id}: ${/** @type {Error} */ (e).message}`); return ''; } },
       nodes: draft => this.ask({ cmd: 'doc', target: draft }).nodes,
       apply: (draft, label, ops) => { const { res, notify } = this.run({ cmd: 'apply', target: draft, label, ops }); notify(); return res; },
@@ -123,12 +126,14 @@ export class Project {
     return res;
   }
 
-  /** @param {string} draft @param {string} why */
-  closeDraft(draft, why) {
+  /** @param {string} draft @param {string} why @param {boolean} accepted */
+  closeDraft(draft, why, accepted) {
     for (const [token, s] of this.sessions) if (s.draft === draft) this.sessions.delete(token);
     this.agents.forget(draft, why);
     this.live.forget(draft);
+    const past = this.history.add(draft, accepted, this.talks.get(draft) ?? [], this.drafts.agents(draft));
     this.talks.delete(draft);
+    if (past) this.send({ t: 'past', past });
   }
 
   /** Runs a command and returns its response plus the notices to send after it. @param {any} req @param {string} [agent] of the draft, that asks for it */
@@ -154,11 +159,11 @@ export class Project {
         case 'undo': case 'redo': if (res.done) main(); return;
         case 'draft_new': return this.sendDrafts();
         case 'draft_accept':
-          main(); this.closeDraft(req.id, 'The draft was accepted.'); this.drafts.accept(req.id);
+          main(); this.closeDraft(req.id, 'The draft was accepted.', true); this.drafts.accept(req.id);
           // Its files go when main has what they hold.
           try { this.store.flush(); } catch (e) { console.error(`Project ${this.id}: ${/** @type {Error} */ (e).message}`); this.store.touch(); }
           return this.sendDrafts();
-        case 'draft_discard': this.closeDraft(req.id, 'The draft was discarded.'); this.drafts.discard(req.id); return this.sendDrafts();
+        case 'draft_discard': this.closeDraft(req.id, 'The draft was discarded.', false); this.drafts.discard(req.id); return this.sendDrafts();
         case 'load':
           for (const id of [...this.drafts.records.keys()]) this.drafts.discard(id);
           main(); this.sessions.clear(); this.talks.clear(); this.live.forgetAll();

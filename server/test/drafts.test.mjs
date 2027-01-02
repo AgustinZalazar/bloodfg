@@ -97,3 +97,17 @@ test('drafts are copied with the projects of another folder', t => {
   p.store.flush();
   work.disk.bring(dir); assert.equal(work.view(work.disk.get(id)).drafts, 2); assert.equal(seen(work.use(id), 'CON'), seen(p, 'CON'));
 });
+
+test('what was said is kept after accepting and discarding, and goes with the project', t => {
+  const { dir, id, p } = setup(t);
+  p.note('CON', { run: 'r1', ev: { k: 'tool', name: 'x' } }); p.note('CON', { run: 'r1', ev: { k: 'text', text: 'Listo, más grande.' } }); p.note('CON', { run: 'r1', ev: { k: 'done' } });
+  p.note('con', { run: 'r2', prompt: 'Otra idea' });
+  assert.ok(p.change({ cmd: 'draft_accept', id: 'CON' }).ok); assert.ok(p.change({ cmd: 'draft_discard', id: 'con' }).ok);
+  p.change({ cmd: 'draft_new', id: 'mute', label: '' }); p.change({ cmd: 'draft_discard', id: 'mute' });
+  const q = open(t, dir, make).use(id);
+  assert.deepEqual(q.history.past.map(x => [x.draft, x.accepted, x.items.map(i => i.prompt ?? i.ev.text ?? i.ev.k)]), [['CON', true, ['Más grande', 'start', 'Listo, más grande.']], ['con', false, ['Otra idea']]]);
+  assert.deepEqual(q.history.recent(), [{ asked: 'Más grande', answered: 'Listo, más grande.' }], 'an AI is told only what was accepted');
+  const other = open(t, folder(t), make); other.disk.bring(dir); assert.equal(other.use(id).history.past.length, 2);
+  // A damaged file does not stop the project, and is set apart.
+  fs.writeFileSync(q.history.file, '{"past"'); const r = quiet(() => open(t, dir, make).use(id)); assert.deepEqual(r.history.past, []); assert.ok(fs.existsSync(`${q.history.file}.bad`));
+});

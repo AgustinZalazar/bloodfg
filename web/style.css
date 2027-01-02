@@ -407,6 +407,13 @@ textarea.text-edit, textarea.text-edit:focus, textarea.text-edit:hover {
 .drafts button span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .drafts .dim { flex: none; font-size: var(--t-small); }
 
+.past { display: flex; flex-direction: column; gap: 12px; }
+.past > * { flex: none; }
+.past .end { display: flex; align-items: center; gap: 10px; color: var(--ink-3); font-size: var(--t-small); }
+.past .end::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.past .parts summary { cursor: pointer; color: var(--ink-2); font-size: var(--t-small); font-weight: 500; }
+.past .parts .entry { margin-top: 10px; }
+.past .entry { animation: none; }
 .entry { overflow-wrap: anywhere; user-select: text; animation: rise var(--calm) var(--ease); }
 .entry .body { white-space: pre-wrap; }
 .entry .body strong { font-weight: 700; }

@@ -151,6 +151,7 @@ A project has its own document, tokens, images, undo history, drafts and AI conv
 |---|---|
 | `document.json` | main: what `save` returns (atomic write, debounced, flushed on exit) |
 | `assets/` | its images |
+| `history.json` | `{"version":1,"past":[{"draft","at","accepted","agents","items"}]}`: what was asked and answered in the last 100 drafts that were accepted or discarded, without the steps (`server/src/history.mjs`). An AI that begins a new draft is told the last three that were accepted |
 | `drafts/` | each open draft: `<key>.json` `{"version":1,"id","label","at","base"}`, with the document it started from, and `<key>.jsonl`, to which every `{"ops"}`, `{"talk"}` and `{"agent"}` is added (`server/src/drafts.mjs`) |
 | `project.json` | `{"version":1,"name","created","trashed"?,"from"?}`, or `{"erasing":true}`. `trashed` = when it went to the trash. `from` = hash of the old single document it was made of |
 | `design.json` | rules and skills of the project: `{"version":1,"guides":[{"id","kind":"rule"|"skill","name","when","text","on"}]}` (`server/src/guides.mjs`). `data/design.json` has the ones of every project. Copied when a project is duplicated |
@@ -194,7 +195,7 @@ Web to server:
 - `{"t":"cmd","rid":n,"req":{engine command}}`
 - `{"t":"projects","rid":n,"req":{request about projects}}`
 - `{"t":"agents","rid":n}`
-- `{"t":"talks","rid":n}`: what was said in the drafts of the project, for an editor that comes back: `{"ok":true,"talks":[{"draft","agents":[{"id","name","screen"}],"items":[{"run","agent"?,"at","prompt"}|{"run","agent"?,"at","ev"}]}]}`, without the `progress` events
+- `{"t":"talks","rid":n}`: what was said in the drafts of the project, for an editor that comes back: `{"ok":true,"talks":[{"draft","agents":[{"id","name","screen"}],"items":[{"run","agent"?,"at","prompt"}|{"run","agent"?,"at","ev"}]}],"past":[…]}`, `past` as in `history.json` (`{"t":"past","past":{…}}` is pushed when a draft is closed), without the `progress` events
 - `{"t":"agent_run","rid":n,"provider":"claude","model":""?,"prompt":"...","selection":["id"],"draft":"id"?,"agent":"a1"?,"alone":true?,"task":"components"?}` (`draft` continues that draft, and the conversation with its main agent or with `agent`; `alone`: it must not share the work; with `task` the request carries the repeated pieces of the selection, or of the whole document, instead of its nodes)
 - `{"t":"agent_warm","rid":n,"provider","model"?,"draft"?,"agent"?}`: the person is about to ask. Starts the CLI if it can stay open; sends nothing to the model, answers `{"ok":true}` at once and never fails
 - `{"t":"agent_stop","rid":n,"run":"id"}`, or `"draft"` for all its agents

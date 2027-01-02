@@ -291,7 +291,7 @@ export async function startServer(o = {}) {
           switch (m?.t) {
             case 'projects': return reply(work.manage(m.req));
             case 'agents': return reply({ ok: true, providers: await work.pool.providers() });
-            case 'talks': { const p = work.use(page); return reply({ ok: true, talks: [...p.talks].map(([draft, items]) => ({ draft, agents: p.drafts.agents(draft), items })) }); }
+            case 'talks': { const p = work.use(page); return reply({ ok: true, talks: [...p.talks].map(([draft, items]) => ({ draft, agents: p.drafts.agents(draft), items })), past: p.history.past }); }
             case 'cmd': { const p = work.use(page), { res, notify } = p.watch(m.req) ?? p.run(m.req); reply(res); return notify(); }
             case 'agent_run': {
               const p = work.use(page), { res, begin } = await p.agents.run(m);

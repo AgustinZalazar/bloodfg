@@ -50,7 +50,7 @@ export function initAgent(host) {
 
   $.log.addEventListener('wheel', () => requestAnimationFrame(track), { passive: true });
   $.log.addEventListener('keyup', track); $.log.addEventListener('pointerup', track);
-  new ResizeObserver(() => { if (follow && current()) $.log.scrollTop = $.log.scrollHeight; }).observe($.log);
+  new ResizeObserver(() => { if (follow && (current() || state.past.length)) $.log.scrollTop = $.log.scrollHeight; }).observe($.log);
   on('providers', () => { chooseDefault(); head(); buttons(); thread(); });
   on('status', () => { head(); buttons(); review(); });
   on('team', () => { members(); buttons(); });
@@ -61,6 +61,7 @@ export function initAgent(host) {
   on('doc', () => { if (!current() && blank !== !doc()?.nodes.length) thread(); });
   on('agent-event', event);
   on('talks', replay);
+  on('past', () => { if (!current()) thread(); });
   on('doc', keepInView);
   setInterval(now, 1000);
   head(); thread(); review(); contextLine(); buttons();
@@ -176,6 +177,7 @@ async function submit(text = $.prompt.value.trim(), draft = state.view === 'main
   // Events may have arrived before this answer: the request goes above them.
   const early = t.early?.run === r.run ? t.early.at : t.items.length;
   if (early < t.items.length) shownTalk = null;
+  t.since ||= Date.now();
   t.items.splice(early, 0, { k: 'user', text });
   if (!t.finished?.has(r.run)) t.run = r.run;
   t.early = undefined; t.fresh = false;
@@ -198,6 +200,7 @@ function replay(talks) {
     for (const a of ['', ...agents.map(x => x.id)]) Object.assign(talk(draft, a), { items: [], run: null, waiting: false, result: '', finished: new Set(), early: undefined });
     for (const { run, agent, ev, prompt, at } of items) {
       const t = talk(draft, agent);
+      t.since ||= at;
       if (prompt !== undefined) { t.items.push({ k: 'user', text: prompt }); t.last = prompt; } else event({ run, draft, agent, ev, at });
     }
   }
@@ -242,10 +245,12 @@ function event({ run, draft, agent = '', ev, at }) {
 function track() { follow = $.log.scrollHeight - $.log.scrollTop - $.log.clientHeight < 40; }
 function thread() {
   const t = current(), id = t?.key ?? 'main';
-  if (shownTalk !== id || id === 'main') { follow = true; shownTalk = id; shownCount = 0; $.log.replaceChildren(); }
+  if (shownTalk !== id || id === 'main') { if (shownTalk !== id) follow = true; shownTalk = id; shownCount = 0; $.log.replaceChildren(); }
   if (!t) return intro();
-  if (!t.items.length && !shownCount) $.log.replaceChildren(el('p', { class: 'note' }, t.run ? 'Leyendo el documento…' : 'De este borrador no hay conversación. Puedes seguir pidiendo cambios sobre el borrador.'));
-  else if (shownCount === 0) $.log.replaceChildren();
+  // The chat is one: above what is said in this draft goes what was said before it.
+  const before = () => (partner() ? [] : past(t.since));
+  if (!t.items.length && !shownCount) $.log.replaceChildren(...before(), el('p', { class: 'note' }, t.run ? 'Leyendo el documento…' : 'De este borrador no hay conversación. Puedes seguir pidiendo cambios sobre el borrador.'));
+  else if (shownCount === 0) $.log.replaceChildren(...before());
   t.items.forEach((it, i) => {
     if (i < shownCount - 1) return;
     if (i === shownCount - 1) { const n = $.log.querySelector(`[data-i="${i}"] .body`); if (n && it.k === 'text') n.replaceChildren(...rich(it.text)); else if (n && n.textContent !== it.text) n.textContent = it.text; return; }
@@ -256,6 +261,29 @@ function thread() {
   $.log.classList.toggle('working', !!t.run);
   if (follow) $.log.scrollTop = $.log.scrollHeight;
 }
+/** What an agent says in a row is one message, as when it was said. */
+const together = items => items.reduce((list, t) => {
+  const last = list.at(-1);
+  if (t.ev?.k === 'text' && last?.ev?.k === 'text') list[list.length - 1] = { ...last, ev: { k: 'text', text: `${last.ev.text}\n\n${t.ev.text}` } }; else list.push(t);
+  return list;
+}, []);
+/** What was said in the drafts that are closed, up to a moment. */
+function past(until = Infinity) {
+  return state.past.filter(p => p.at <= until).map(p => {
+    const mine = together(p.items.filter(t => !t.agent)), said = (t, who) => entry(t.prompt !== undefined ? { k: 'user', text: t.prompt } : { k: t.ev.k, text: t.ev.text ?? t.ev.message }, null, who);
+    let name = 'Agente';
+    const list = mine.flatMap(t => {
+      if (t.ev?.k === 'start') { name = providers().find(x => x.id === t.ev.provider)?.name || name; return []; }
+      return t.ev?.message === 'Stopped.' ? [] : [said(t, name)];
+    });
+    const parts = p.agents.map(a => ({ a, items: together(p.items.filter(t => t.agent === a.id && (t.prompt !== undefined || t.ev.k === 'text'))) })).filter(x => x.items.length);
+    return el('section', { class: 'past', 'data-draft': p.draft }, list,
+      parts.length > 0 && el('details', { class: 'parts' }, el('summary', {}, `Lo que dijeron ${plural(parts.length, 'agente', 'agentes')}`),
+        parts.map(({ a, items }) => items.map(t => (t.prompt !== undefined ? entry({ k: 'user', text: `${a.name}: ${t.prompt}` }) : entry({ k: 'text', text: t.ev.text }, null, a.name))))),
+      el('p', { class: 'end' }, `${p.accepted ? 'Aceptado' : 'Descartado'} · ${when(p.at)}`));
+  });
+}
+const when = at => { const d = new Date(at); return d.toDateString() === new Date().toDateString() ? `hoy, ${d.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}` : d.toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
 /** The server describes tool calls in English ("3 nodes: Card"); names stay as they are. */
 const spanish = (s = '') => s.replace(/^(\d+) nodes?(?=$|:)/, (_, n) => plural(+n, 'capa', 'capas')).replace(/^(\d+) instances?$/, (_, n) => plural(+n, 'instancia', 'instancias')).replace(/^(\d+) components?(?=$|:)/, (_, n) => plural(+n, 'componente', 'componentes')).replace(/^(\S+) into the page$/, '$1 a la página').replace(/^(\S+) into (\S+)$/, '$1 a $2');
 const VERB = {
@@ -264,11 +292,11 @@ const VERB = {
 };
 /** Agents answer with light markdown: bold and code are shown, anything else stays as text. */
 const rich = s => s.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).map(p => (/^\*\*[^*]+\*\*$/.test(p) ? el('strong', {}, p.slice(2, -2)) : /^`[^`]+`$/.test(p) ? el('code', {}, p.slice(1, -1)) : p));
-function entry(it, i) {
-  const who = { user: 'Tú', task: 'El agente principal le pidió', text: partner()?.name || state.talks.get(shownTalk)?.provider || 'Agente' }[it.k];
+function entry(it, i, name) {
+  const who = { user: 'Tú', task: 'El agente principal le pidió', text: name || partner()?.name || state.talks.get(shownTalk)?.provider || 'Agente' }[it.k];
   if (it.k === 'task') return el('details', { class: 'entry task', 'data-i': i }, el('summary', {}, el('b', {}, who), el('span', { class: 'peek' }, it.text)), el('span', { class: 'body' }, rich(it.text)));
   const verb = it.k === 'tool' && (VERB[it.name.split('__').at(-1)] || it.name);
-  return el('div', { class: `entry ${it.k}`, 'data-i': i }, who && el('b', {}, who), verb && el('span', { class: 'verb' }, verb), el('span', { class: 'body' }, it.k === 'text' ? rich(it.text) : it.text));
+  return el('div', { class: `entry ${it.k}`, ...(i != null && { 'data-i': i }) }, who && el('b', {}, who), verb && el('span', { class: 'verb' }, verb), el('span', { class: 'body' }, it.k === 'text' ? rich(it.text) : it.text));
 }
 
 /** One line that always says what the agent is doing, and for how long. */
@@ -341,6 +369,7 @@ function keepInView() {
 function intro() {
   $.now.hidden = true;
   $.log.classList.remove('working');
+  if (state.past.length) { $.log.append(...past()); open(); if (follow) $.log.scrollTop = $.log.scrollHeight; return; }
   $.log.append(
     el('p', { class: 'lead' }, 'Pídelo y míralo dibujarse.'),
     el('p', { class: 'note' }, 'El agente trabaja en un borrador. El original no cambia hasta que tú lo aceptes. Si pides varias pantallas, las reparte entre varios agentes a la vez.'),
@@ -348,8 +377,11 @@ function intro() {
     el('ul', { class: 'legend' },
       el('li', {}, el('i', { class: 'key red' }), 'En rojo, lo que haces tú'),
       el('li', {}, el('i', { class: 'key blue' }), 'En azul, lo que propone el agente')));
-  if (!state.drafts.length) return ideas();
-  $.log.append(el('h3', {}, 'Borradores abiertos'), el('ul', { class: 'drafts' }, state.drafts.map(d =>
+  if (state.drafts.length) open(); else ideas();
+}
+function open() {
+  blank = !doc()?.nodes.length;
+  if (state.drafts.length) $.log.append(el('h3', {}, 'Borradores abiertos'), el('ul', { class: 'drafts' }, state.drafts.map(d =>
     el('li', {}, el('button', { type: 'button', onclick: () => setView(d.id) },
       el('span', {}, d.label || d.id), el('span', { class: 'dim' }, atWork(d.id) ? 'trabajando' : plural(d.ops, 'cambio', 'cambios')))))));
 }
@@ -377,7 +409,7 @@ function review() {
   const button = (k, text, cls, onclick, disabled) => el('button', { type: 'button', 'data-k': k, class: cls, disabled, onclick }, text);
   let actions;
   if (asking === t.draft) {
-    actions = el('div', { class: 'actions ask', role: 'alert' }, el('p', {}, 'Se perderá el borrador entero. No se puede deshacer.'),
+    actions = el('div', { class: 'actions ask', role: 'alert' }, el('p', {}, 'Se perderá todo lo dibujado en el borrador. No se puede deshacer.'),
       button('sure', 'Descartar', 'danger', discard), button('keep', 'Conservar', 'quiet', () => { asking = null; review(); }));
   } else if (t.conflict) {
     actions = el('div', { class: 'actions' },

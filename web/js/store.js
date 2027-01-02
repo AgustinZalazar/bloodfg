@@ -25,6 +25,7 @@ export const state = {
   editing: null,          // id of the text being typed
   providers: null,        // null = asking, [] = none, {error}
   talks: new Map(),       // draft, or draft/agent -> conversation with that agent, see talkKey
+  past: [],               // what was said in the drafts that are closed, the oldest first
   teams: new Map(),       // draft -> [{id, name, screen}], the agents that the main one gave a part to
   projects: new Map(),    // id -> what the start screen shows of it
   projectsReady: false,
@@ -80,6 +81,7 @@ const net = new Net({
     else if (m.t === 'drafts') setDrafts(m.drafts);
     else if (m.t === 'project') { if (m.project) state.projects.set(m.id, m.project); else state.projects.delete(m.id); emit('projects', m.id); }
     else if (m.t === 'agent') emit('agent-event', m);
+    else if (m.t === 'past') { state.past = [...state.past.filter(p => p.draft !== m.past.draft), m.past]; emit('past'); }
     else if (m.t === 'team') { state.teams.set(m.draft, m.agents); emit('team'); }
     else if (m.t === 'guides') { if (!m.id || m.id === project) emit('guides'); }
     else if (m.t === 'error') { fail(m.error); hello(); } // the engine restarted: revisions may start over
@@ -107,7 +109,7 @@ async function hello() {
   state.loadError = null;
   // In this order: what was said is of a draft, and without its draft it would be forgotten.
   const list = cmd({ cmd: 'draft_list' }).then(r => r.ok && setDrafts(r.drafts));
-  send({ t: 'talks' }).then(r => r.ok && emit('talks', r.talks));
+  send({ t: 'talks' }).then(r => r.ok && (state.past = r.past, emit('talks', r.talks)));
   const [ok] = await Promise.all([sync('main', 0, true), list, loadProviders()]);
   if (state.view !== 'main') sync(state.view, 0, true);
   if (!ok && state.status === 'online') { state.loadError = mainError || {}; emit('status'); }

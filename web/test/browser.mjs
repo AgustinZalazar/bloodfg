@@ -255,6 +255,10 @@ const groups = {
     await p.drag(...await p.at(500, 100), ...await p.at(560, 160)); assert.equal((await p.node('aviso')).x, 480);
     await p.js("document.querySelector('#canvas').focus()"); await p.key('b'); await p.until("state.view === 'main'"); await p.shot('main-with-draft'); await p.key('b'); await p.until(`state.view === '${draft}'`);
     await p.button('Aceptar', '#agent'); await p.until("state.view === 'main' && doc().tree.byId.has('aviso') && !doc().tree.byId.has('dot')", 'accepted');
+    // What was said stays in the chat, also after loading the page again.
+    const said = "[...document.querySelectorAll('.log .user .body')].map(x => x.textContent).join()", told = "document.querySelector('.log .past .end')?.textContent.startsWith('Aceptado')";
+    await p.until(`${told} && ${said} === 'Añade un aviso,cambia el título'`, 'the chat is kept'); assert.match(await p.js("return document.querySelector('.log').textContent"), /He agrandado el título/); await p.shot('chat-kept');
+    await p.send('Page.reload'); await sleep(500); await p.until(`${told} && ${said} === 'Añade un aviso,cambia el título'`, 'and comes back');
     await p.js("document.querySelector('#canvas').focus()"); await p.key('z', 'ctrl'); await p.until("!doc().tree.byId.has('aviso') && doc().tree.byId.has('dot')", 'one undo takes it all back');
     // stop, then discard
     await ask('lento'); await p.until("state.view !== 'main' && doc()?.nodes.length > 14", 'live drawing', 8000); await p.shot('working');
