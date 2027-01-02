@@ -297,7 +297,7 @@ const groups = {
     await p.send('Page.reload'); await sleep(500); await p.until('state.drafts.length'); await p.js('await S.setView(state.drafts[0].id)'); assert.equal(await p.js('return state.view'), draft);
     await p.until("document.querySelectorAll('.member').length === 6"); await p.press('.member[data-agent=a2]'); await p.until("document.querySelectorAll('.log .user, .log .task').length === 2", 'with its conversation'); await p.shot('team-back');
     assert.deepEqual(await states(), ['Listo', 'Listo', 'Listo', 'Listo', 'Listo', 'Con error']);
-    await p.button('Aceptar', '#agent'); await p.until("state.view === 'main' && doc().tree.byId.has('contacto')", 'accepted'); assert.ok(await p.js("return document.querySelector('.team').hidden"));
+    await p.button('Aceptar', '#agent'); await p.until("state.view === 'main' && doc().tree.byId.has('contacto')", 'accepted'); assert.ok(await p.js("return document.querySelector('.team').hidden")); await p.until("/^Lo que dijeron \\d agentes$/.test(document.querySelector('.past .parts summary')?.textContent) && [...document.querySelectorAll('.past .parts .user .body')].some(x => x.textContent === 'La carta: agrega algo')", 'what each one said is kept');
     // Stopping all of them.
     await ask('reparte otra vez, lo mismo'); await p.until("state.view !== 'main'"); await p.until("state.talks.get(state.view)?.result === 'error'", 'the ids are taken: it is told');
     await p.button('Descartar', '#agent').catch(() => {});

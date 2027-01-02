@@ -47,7 +47,7 @@ try {
   await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable');
   await send('Network.setCookie', { name: cookie.split('=')[0], value: cookie.split('=')[1], url: app.home });
   await send('Page.navigate', { url: `${app.url}/play?screen=home` });
-  await until("document.documentElement.classList.contains('ready')");
+  await until("document.documentElement?.classList.contains('ready')");
   await sleep(400); await shot('home');
 
   await step('the page cannot reach the editor, and nothing in a text runs', async () => {
@@ -120,7 +120,7 @@ try {
       node({ id: 'end', parent: 'long', w: 1440, h: 1200, fill: '#00ff00' }),
     ] });
     assert.ok(made.ok, made.error?.message);
-    await send('Page.navigate', { url: `${app.url}/play?screen=long` }); await until("document.documentElement.classList.contains('ready') && document.querySelector('[data-key=long]')");
+    await send('Page.navigate', { url: `${app.url}/play?screen=long` }); await until("document.documentElement?.classList.contains('ready') && document.querySelector('[data-key=long]')");
     const part = at => js(`(async () => { const s = [...document.querySelectorAll('[data-do]')].find(e => e.dataset.do.includes('appear')), stage = s.parentElement, scene = stage.closest('.rail').parentElement, top = scene.getBoundingClientRect().top + scrollY; scrollTo({ top: top + (scene.offsetHeight * (parseFloat(scene.closest('.screen').style.zoom) || 1) - innerHeight) * ${at}, behavior: 'instant' }); await new Promise(r => setTimeout(r, 120)); return [Math.round(stage.getBoundingClientRect().top), Number(Number(s.style.opacity).toFixed(1))]; })()`);
     assert.equal(await js("(() => { const s = [...document.querySelectorAll('[data-do]')].find(e => e.dataset.do.includes('appear')); return s.parentElement.offsetHeight - s.offsetHeight; })()"), 0);
     assert.deepEqual([await part(0.1), await part(0.4), await part(0.9)], [[0, 0], [0, 0.5], [0, 1]]); await shot('scene');
