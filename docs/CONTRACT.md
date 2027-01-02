@@ -235,7 +235,7 @@ Codes of the server: `unknown_project`, `project_trashed`, `project_damaged`, `n
 The server launches the official CLI, already signed in by the user. It never reads, copies or asks for credentials or tokens.
 For each run it removes API key variables from the child's environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`...) so that the subscription is used.
 
-Runs, conversations and the CLI that is started ahead belong to one project; they go on when the person leaves it. At most 4 work at the same time, for all of them together; the others wait, up to 24 in all, and what a person asks goes before what an agent asks.
+Runs, conversations and the CLI that is started ahead belong to one project; they go on when the person leaves it. At most 5 work at the same time, for all of them together; the others wait, up to 24 in all, and what a person asks goes before what an agent asks.
 Each run: new draft, session token, empty temporary folder as cwd, only the bloodfg MCP server, no file or shell tools wherever the CLI allows it.
 A CLI whose adapter has `say` stays open between the requests of a draft (5 minutes idle, 3 waiting at most) and is started ahead with `agent_warm`; its process and session token end together. Stopping, an error, another model or closing the draft end the process; the next request resumes the conversation.
 The request carries the selected nodes, or the ones it names, plus the top-level frames and the tokens (`server/src/context.mjs`). `get_document` without `id` returns an outline above 150 nodes.

@@ -21,7 +21,7 @@ import { boardId, drawTask, listDrawings, reserve } from './drawings.mjs';
 
 const MCP_SCRIPT = fileURLToPath(new URL('./mcp-stdio.mjs', import.meta.url));
 const MAX_PROMPT = 50_000;
-const MAX_RUNS = 4;    // at work at the same time; the others wait for their turn
+const MAX_RUNS = 5;    // at work at the same time; the others wait for their turn
 const MAX_QUEUE = 24;  // with the ones at work
 const MAX_TASKS = 8, MAX_TEAM = 12, MAX_TASK = 8000;
 const PROGRESS_MS = 250;
