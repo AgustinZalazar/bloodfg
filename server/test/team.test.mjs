@@ -62,6 +62,15 @@ test('more agents than places wait for their turn, and all stop together', async
   assert.equal(at('start'), 6, 'none started while the others stopped'); assert.deepEqual((await c.ended(mine.run)).ev, { k: 'error', message: 'Stopped.' });
 });
 
+test('a new draft knows what was accepted before, and not what was discarded', async t => {
+  const { c } = await setup(t), ask = async (prompt, close) => { const r = await run(c, prompt); await c.ended(r.run); const said = of(c, r.draft).filter(e => e.k === 'text').at(-1).text; if (close) assert.ok((await c.cmd({ cmd: close, id: r.draft })).ok); return said; };
+  await ask('env green button', 'draft_accept'); await ask('env purple sky', 'draft_discard');
+  const past = (await c.until(m => m.t === 'past' && !m.past.accepted)).past; assert.equal(past.items[0].prompt, 'env purple sky');
+  const { prompt } = JSON.parse(await ask('env bigger'));
+  assert.match(prompt, /^env bigger/); assert.match(prompt, /Asked: env green button/); assert.ok(!prompt.includes('purple sky'));
+  assert.deepEqual((await c.send({ t: 'talks' })).past.map(p => p.accepted), [true, false]);
+});
+
 test('what cannot be shared says why, and changes nothing', async t => {
   const { app, c } = await setup(t), two = [{ name: 'A', task: 'a' }, { name: 'B', task: 'b' }];
   const say = async (tasks, more) => { const r = await share(c, tasks, more); await c.ended(r.run); assert.deepEqual(app.work.use(app.project).drafts.agents(r.draft), []); return of(c, r.draft).filter(e => e.k === 'text').at(-1).text; };

@@ -255,7 +255,22 @@ const groups = {
     await p.drag(...await p.at(500, 100), ...await p.at(560, 160)); assert.equal((await p.node('aviso')).x, 480);
     await p.js("document.querySelector('#canvas').focus()"); await p.key('b'); await p.until("state.view === 'main'"); await p.shot('main-with-draft'); await p.key('b'); await p.until(`state.view === '${draft}'`);
     await p.button('Aceptar', '#agent'); await p.until("state.view === 'main' && doc().tree.byId.has('aviso') && !doc().tree.byId.has('dot')", 'accepted');
+    // What was said stays in the chat, also after loading the page again.
+    const said = "[...document.querySelectorAll('.log .user .body')].map(x => x.textContent).join()", told = "document.querySelector('.log .past .end')?.textContent.startsWith('Aceptado')";
+    await p.until(`${told} && ${said} === 'Añade un aviso,cambia el título'`, 'the chat is kept'); assert.match(await p.js("return document.querySelector('.log').textContent"), /He agrandado el título/); await p.shot('chat-kept');
+    await p.send('Page.reload'); await sleep(500); await p.until(`${told} && ${said} === 'Añade un aviso,cambia el título'`, 'and comes back');
     await p.js("document.querySelector('#canvas').focus()"); await p.key('z', 'ctrl'); await p.until("!doc().tree.byId.has('aviso') && doc().tree.byId.has('dot')", 'one undo takes it all back');
+    // Layers added to the chat: from the canvas, with the keyboard and from the chat itself.
+    const names = "[...document.querySelectorAll('.composer .chip')].map(x => x.textContent).join()";
+    await p.js("await S.setViewport({ x: 120, y: 60, z: 1 }); S.select(['title'])"); await p.until("document.querySelector('#attach')?.offsetWidth", 'the button beside the selection'); await p.shot('attach');
+    await p.press('#attach'); await p.until(`${names} === 'Título' && document.querySelector('#attach').hidden && document.activeElement.matches('.composer textarea')`, 'in the chat');
+    await p.js("S.select(['row']); document.querySelector('#canvas').focus()"); await p.key('A', 'shift'); await p.until(`${names} === '1Título,2Horas'`, 'two, with numbers');
+    await p.js("S.select(['dot'])"); await p.press('.composer .chip-add'); await p.until(`${names} === '1Título,2Horas,3Sello'`); await sleep(80); await p.shot('attached');
+    await p.press('.composer .chip[data-id=dot] .chip-off'); await p.press('.composer .chip[data-id=row] .chip-name'); await p.until("state.selection.has('row')", 'goes to its layer');
+    await p.js("S.select([])"); await p.press('#agent .composer textarea'); await p.type('cambia el título'); await p.key('Enter'); await quiet();
+    const sent = "[...document.querySelectorAll('.log > .user .chip')].map(x => x.textContent).join()"; assert.equal(await p.js(`return ${sent}`), '1Título,2Horas'); assert.equal(await p.js(`return ${names}`), ''); await sleep(80); await p.shot('attached-sent');
+    await p.send('Page.reload'); await sleep(500); await p.until('state.drafts.length'); await p.js('await S.setView(state.drafts[0].id)'); await p.until(`${sent} === '1Título,2Horas'`, 'they come back');
+    await p.button('Descartar', '#agent'); await p.button('Descartar', '.ask'); await p.until("state.view === 'main' && !state.drafts.length");
     // stop, then discard
     await ask('lento'); await p.until("state.view !== 'main' && doc()?.nodes.length > 14", 'live drawing', 8000); await p.shot('working');
     await p.button('Detener', '#agent'); await quiet(); assert.match(await p.js("return document.querySelector('.log').textContent"), /Detenido/);
@@ -293,7 +308,7 @@ const groups = {
     await p.send('Page.reload'); await sleep(500); await p.until('state.drafts.length'); await p.js('await S.setView(state.drafts[0].id)'); assert.equal(await p.js('return state.view'), draft);
     await p.until("document.querySelectorAll('.member').length === 6"); await p.press('.member[data-agent=a2]'); await p.until("document.querySelectorAll('.log .user, .log .task').length === 2", 'with its conversation'); await p.shot('team-back');
     assert.deepEqual(await states(), ['Listo', 'Listo', 'Listo', 'Listo', 'Listo', 'Con error']);
-    await p.button('Aceptar', '#agent'); await p.until("state.view === 'main' && doc().tree.byId.has('contacto')", 'accepted'); assert.ok(await p.js("return document.querySelector('.team').hidden"));
+    await p.button('Aceptar', '#agent'); await p.until("state.view === 'main' && doc().tree.byId.has('contacto')", 'accepted'); assert.ok(await p.js("return document.querySelector('.team').hidden")); await p.until("/^Lo que dijeron \\d agentes$/.test(document.querySelector('.past .parts summary')?.textContent) && [...document.querySelectorAll('.past .parts .user .body')].some(x => x.textContent === 'La carta: agrega algo')", 'what each one said is kept');
     // Stopping all of them.
     await ask('reparte otra vez, lo mismo'); await p.until("state.view !== 'main'"); await p.until("state.talks.get(state.view)?.result === 'error'", 'the ids are taken: it is told');
     await p.button('Descartar', '#agent').catch(() => {});

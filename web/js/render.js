@@ -57,6 +57,7 @@ export class Renderer {
     }
     this.tools();
     this.rulers(d);
+    this.painted?.();
   }
 
   // Clipping comes from the ancestors (not from the engine's `clips`) so that previews are right

@@ -4,7 +4,8 @@ import { state, on, doc, atWork, readOnly, select, selected, apply, history, set
 import * as C from './canvas.js';
 import { initLayers, rename } from './layers.js';
 import { initProps } from './props.js';
-import { initAgent, focusPrompt as writePrompt } from './agent.js';
+import { initAgent, focusPrompt as writePrompt, attachSelection } from './agent.js';
+import { initAttach } from './attach.js';
 import { openExport } from './export.js';
 import { openPlay } from './play.js';
 import { imagesFrom, initImages } from './images.js';
@@ -66,6 +67,8 @@ for (const s of SIDES) q(`#${s}`).addEventListener('click', () => showPanels({ [
 q('#panels').addEventListener('click', togglePanels);
 showPanels();
 const focusPrompt = () => { showPanels({ left: true }); writePrompt(); };
+
+const addToChat = () => { showPanels({ left: true }); attachSelection(); };
 
 const theme = q('#theme'), themes = window.bloodfgTheme;
 theme.addEventListener('click', () => menu(theme, [['system', 'Como el sistema'], ['light', 'Claro'], ['dark', 'Oscuro']]
@@ -154,7 +157,7 @@ toasts(q('#toast'));
 
 // Combinations separated by "," are drawn as keys; a word in lower case is a gesture.
 const KEYS = [
-  ['Herramientas', [['V', 'Seleccionar'], ['F', 'Marco'], ['R', 'Rectángulo'], ['O', 'Elipse'], ['T', 'Texto'], ['A', 'Escribir al agente'], ['B', 'Alternar original y borrador'], ['P', 'Reproducir']]],
+  ['Herramientas', [['V', 'Seleccionar'], ['F', 'Marco'], ['R', 'Rectángulo'], ['O', 'Elipse'], ['T', 'Texto'], ['A', 'Escribir al agente'], ['Mayús+A', 'Agregar la selección al chat'], ['B', 'Alternar original y borrador'], ['P', 'Reproducir']]],
   ['Seleccionar', [['Ctrl+clic', 'Seleccionar en profundidad'], ['Doble clic, Intro', 'Entrar en un marco o editar un texto'], ['Esc', 'Cancelar, salir del marco, deseleccionar'], ['Ctrl+A', 'Seleccionar todo en el marco']]],
   ['Mover y dibujar', [['Flechas', 'Mover 1 (con Mayús, 10); en una fila o pila, reordenar'], ['Mayús al arrastrar', 'Mantener eje o proporción'], ['Alt al arrastrar', 'Sin guías; al redimensionar, desde el centro'], ['Ctrl al arrastrar', 'En una fila o pila, meter en el marco bajo el puntero']]],
   ['Editar', [['Ctrl+Z', 'Deshacer'], ['Ctrl+Mayús+Z', 'Rehacer'], ['Ctrl+D', 'Duplicar'], ['Ctrl+Alt+K', 'Crear un componente'], ['Ctrl+C, Ctrl+X, Ctrl+V', 'Copiar, cortar, pegar'], ['Supr', 'Borrar'], ['F2', 'Renombrar'], ['Ctrl+Mayús+H', 'Mostrar u ocultar']]],
@@ -215,7 +218,7 @@ addEventListener('keydown', e => {
   else {
     run = {
       v: () => pickTool('select'), f: () => pickTool('frame'), r: () => pickTool('rect'), o: () => pickTool('ellipse'), t: () => pickTool('text'),
-      a: focusPrompt, b: compare, p: openPlay, delete: remove, backspace: remove, escape, '?': help,
+      a: e.shiftKey ? addToChat : focusPrompt, b: compare, p: openPlay, delete: remove, backspace: remove, escape, '?': help,
       f2: () => state.selection.size === 1 && rename([...state.selection][0]),
       enter: !onControl && (() => state.selection.size === 1 && C.enterNode([...state.selection][0])),
     }[k];
@@ -287,6 +290,7 @@ initLayers(q('#layers'));
 initComponents(q('#layers'));
 initProps(q('#props'));
 initAgent(q('#agent'));
+initAttach(q('#stage'), addToChat);
 setTool('select');
 S.emit('status'); S.emit('viewport'); sheets();
 S.start();

@@ -130,6 +130,8 @@ const screen = ['screen', '', 'frame', { w: 400, h: 400, fill: '#ffffff', layout
 test('inspect: motion that would not work', { skip }, () => {
   const scene = h => ['scene', '', 'frame', { w: 400, h, fill: '#ffffff' }], stage = ['stage', 'scene', 'frame', { w: 400, h: 400, motion: 'scroll pin' }];
   one(warningsOf(scene(500), stage), /is only 500px/); assert.deepEqual(warningsOf(scene(1200), stage), []);
+  const day = motion => ['day', 'stage', 'rect', { w: 400, h: 400, fill: '#224466', motion }];
+  one(warningsOf(scene(1200), stage, day('scroll fade 20-50%')), /looks like slides/); assert.deepEqual(warningsOf(scene(1200), stage, day('scroll fade 20-50%, scroll up 40px')), []);
   const button = (id, motion = '') => [id, 'scene', 'frame', { name: `Botón ${id}`, w: 100, h: 40, y: 500, x: id === 'a' ? 0 : 200, motion }];
   one(warningsOf(scene(1200), stage, button('a'), button('b', 'click go scene')), /lead nowhere.*: a\./);
   assert.deepEqual(warningsOf(scene(1200), button('a')), [], 'a design without motion is a picture');

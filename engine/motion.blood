@@ -47,8 +47,9 @@ priv fn deeds(when: str) -> str {
         "click" => "go open close back show state next prev visit"
         "hover" | "press" => "state lift grow shrink dim"
         "load" | "view" => "fade up down left right zoom count"
-        "loop" => "left right float pulse spin"
+        "loop" => "left right float pulse spin sway drift"
         "scroll" => "pin up down left right grow shrink appear fade words"
+        "mouse" => "follow away"
         _ => ""
     }
 }
@@ -68,6 +69,13 @@ priv fn pixels(s: str) -> Option<f64> {
     if !s.ends_with("px") { return .None }
     let x = decimal(s[0..s.len() - 2]) ?? -1.0
     if x >= 0.0 && x <= 5000.0 { .Some(x) } else { .None }
+}
+
+/// How large something ends when it grows with the scroll, or starts when it shrinks, written as `160%`.
+priv fn percent(s: str) -> Option<f64> {
+    if !s.ends_with("%") { return .None }
+    let x = decimal(s[0..s.len() - 1]) ?? -1.0
+    if x > 100.0 && x <= 1000.0 { .Some(x) } else { .None }
 }
 
 /// The part of the way in which something happens, written as `20-45%`.
@@ -99,7 +107,7 @@ priv fn good_url(s: str) -> bool {
 priv fn tidy_rule(w: [str]) -> str fails { Fault } {
     let when = w[0].clone()
     let can = deeds(when)
-    if can == "" { fail bad_motion("\"${cut(when)}\" is not a moment; use one of: click, hover, press, load, view, loop, scroll") }
+    if can == "" { fail bad_motion("\"${cut(when)}\" is not a moment; use one of: click, hover, press, load, view, loop, scroll, mouse") }
     if w.len() < 2 || !in_list(can, w[1]) { fail bad_motion("after \"$when\" goes one of: ${can.replace(" ", ", ")}") }
     let what = w[1].clone()
     let out: str = "$when $what"
@@ -114,7 +122,7 @@ priv fn tidy_rule(w: [str]) -> str fails { Fault } {
         out.push(" ${w[2]}")
         i = 3
     }
-    if when == "scroll" { return scroll_rule(w, move out)? }
+    if when == "scroll" || when == "mouse" { return scroll_rule(w, move out)? }
     if what == "state" {
         if w.len() < 3 || !w[2].starts_with("[") { fail bad_motion("\"state\" needs the variant to change to, like \"$when state [State=hover]\"") }
         let text: str = w[2][1..w[2].len() - 1].clone()
@@ -144,20 +152,26 @@ priv fn tidy_rule(w: [str]) -> str fails { Fault } {
     out
 }
 
-/// What goes with the scroll has no time: it says how far and in which part of the way.
+/// What goes with the scroll has no time: it says how far, or how large, and in which part of the way.
+/// What goes with the mouse only says how far.
 priv fn scroll_rule(w: [str], move out: str) -> str fails { Fault } {
+    let when = w[0].clone()
     let what = w[1].clone()
+    let free = when == "scroll" && what != "pin"
     let far: Option<f64> = .None
+    let size: Option<f64> = .None
     let part: Option<(f64, f64)> = .None
     let ease: str = ""
     for i in 2..w.len() {
         let p = w[i].clone()
-        if what != "pin" && far.is_none() && in_list("up down left right", what) && pixels(p).is_some() { far = pixels(p) }
-        else if what != "pin" && part.is_none() && stretch(p).is_some() { part = stretch(p) }
-        else if what != "pin" && ease == "" && in_list(EASES, p) { ease = move p }
-        else { fail bad_motion("\"${cut(p)}\" does not fit in \"scroll $what\"; \"scroll pin\" goes alone, and after the others go a part of the way (\"20-45%\"), an easing and, for up, down, left and right, a distance (\"120px\")") }
+        if far.is_none() && in_list("up down left right follow away", what) && pixels(p).is_some() { far = pixels(p) }
+        else if size.is_none() && in_list("grow shrink", what) && percent(p).is_some() { size = percent(p) }
+        else if free && part.is_none() && stretch(p).is_some() { part = stretch(p) }
+        else if free && ease == "" && in_list(EASES, p) { ease = move p }
+        else { fail bad_motion("\"${cut(p)}\" does not fit in \"$when $what\"; \"scroll pin\" goes alone, after \"mouse\" only goes a distance (\"16px\"), and after the others go a part of the way (\"20-45%\"), an easing and, for up, down, left and right, a distance (\"120px\") or, for grow and shrink, a size (\"160%\")") }
     }
     if far is .Some(x) { out.push(" ${num(x)}px") }
+    if size is .Some(x) { out.push(" ${num(x)}%") }
     if part is .Some(x) { out.push(" ${num(x.0)}-${num(x.1)}%") }
     if ease != "" { out.push(" $ease") }
     out

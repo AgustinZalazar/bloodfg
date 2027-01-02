@@ -89,6 +89,7 @@ export class Overlay extends Renderer {
   selection(d) {
     const { ctx } = this, red = this.c.hand;
     drawParts(this, d);
+    this.attached(d);
     const scope = d.resById.get(state.scope);
     if (scope) this.box(this.rect(scope), red, 1, [2, 4]);
     const hover = d.resById.get(this.overlay.hover);
@@ -116,6 +117,15 @@ export class Overlay extends Renderer {
       ctx.restore();
     }
     this.tagAt(`${num(b.w)} × ${num(b.h)}`, s.x + s.w / 2, s.y + s.h + 11, red);
+  }
+
+  /** What is in the chat, with the number that it has there. */
+  attached(d) {
+    const list = state.attached.map(id => d.resById.get(id)).filter(Boolean);
+    list.forEach((n, i) => {
+      const s = this.box(this.rect(n), this.c.machine, 1.5, [2, 3], 3);
+      this.tagAt(list.length > 1 ? String(i + 1) : 'En el chat', s.x + (list.length > 1 ? 8 : 34), s.y - 24, this.c.machine);
+    });
   }
 
   tools() {

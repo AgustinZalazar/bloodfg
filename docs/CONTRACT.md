@@ -75,10 +75,11 @@ Up to 8 rules separated by commas: `<when> <what> [<node> | [<variant>]] [<how>]
 | `click` | `go <node>` (its screen, and the place of the node in it), `open <frame>` (on top), `close`, `back`, `show <node>` (hides the siblings that other rules show), `state [variant]` (again to go back; `one`: only one of its siblings at a time), `next <row>`, `prev <row>` (carousel), `visit <https://…>` (another tab, without access to this one) |
 | `hover`, `press` | `state [variant]`, `lift`, `grow`, `shrink`, `dim` |
 | `load`, `view` | `fade`, `up`, `down`, `left`, `right`, `zoom`, `count` (a text counts up to its first number) |
-| `loop` | `left`, `right` (endless band of its children), `float`, `pulse`, `spin` |
+| `loop` | `left`, `right` (endless band of its children), `float`, `pulse`, `spin`, `sway` (rocks from its base), `drift` (sideways, slowly) |
+| `mouse` | `follow`, `away` |
 | `scroll` | `pin` (stays in the window until its parent ends), `up`, `down`, `left`, `right` (`<n>px`, 80 by default), `grow`, `shrink`, `appear`, `fade`, `words` (a text lights up word by word) |
 
-The rules of `scroll` go with the position of the page, so they have no time but a part of the way, `<a>-<b>%`. Inside something pinned, the way is that of its parent going by; outside, from the moment the layer enters the window until it leaves. A pinned layer as wide as its parent and at least 560 high takes the height of the window. With reduced motion nothing moves, but `appear`, `fade` and `words` still happen, because they carry content.
+The rules of `scroll` go with the position of the page, so they have no time but a part of the way, `<a>-<b>%`. Inside something pinned, the way is that of its parent going by; outside, from the moment the layer enters the window until it leaves. `scroll grow 160%` ends at that size and `scroll shrink 160%` starts from it (125% if it does not say). `mouse follow | away [<n>px]` moves the layer up to that far (16) towards the mouse or against it, and does nothing without one. A pinned layer as wide as its parent and at least 560 high takes the height of the window. With reduced motion nothing moves, but `appear`, `fade` and `words` still happen, because they carry content.
 
 `how` (for `go`, `open`, `show`): `none`, `fade`, `left`, `right`, `up`, `down`, `zoom`. Easings: `linear`, `ease`, `in`, `out`, `in-out`, `spring`. An instance follows the field like any other; with one of its own it still has the `state` rules of its component for the moments it says nothing about. A rule that names a layer of a component means, in an instance, the layer that follows it.
 
@@ -151,6 +152,7 @@ A project has its own document, tokens, images, undo history, drafts and AI conv
 |---|---|
 | `document.json` | main: what `save` returns (atomic write, debounced, flushed on exit) |
 | `assets/` | its images |
+| `history.json` | `{"version":1,"past":[{"draft","at","accepted","agents","items"}]}`: what was asked and answered in the last 100 drafts that were accepted or discarded, without the steps (`server/src/history.mjs`). An AI that begins a new draft is told the last three that were accepted |
 | `drafts/` | each open draft: `<key>.json` `{"version":1,"id","label","at","base"}`, with the document it started from, and `<key>.jsonl`, to which every `{"ops"}`, `{"talk"}` and `{"agent"}` is added (`server/src/drafts.mjs`) |
 | `project.json` | `{"version":1,"name","created","trashed"?,"from"?}`, or `{"erasing":true}`. `trashed` = when it went to the trash. `from` = hash of the old single document it was made of |
 | `design.json` | rules and skills of the project: `{"version":1,"guides":[{"id","kind":"rule"|"skill","name","when","text","on"}]}` (`server/src/guides.mjs`). `data/design.json` has the ones of every project. Copied when a project is duplicated |
@@ -194,8 +196,8 @@ Web to server:
 - `{"t":"cmd","rid":n,"req":{engine command}}`
 - `{"t":"projects","rid":n,"req":{request about projects}}`
 - `{"t":"agents","rid":n}`
-- `{"t":"talks","rid":n}`: what was said in the drafts of the project, for an editor that comes back: `{"ok":true,"talks":[{"draft","agents":[{"id","name","screen"}],"items":[{"run","agent"?,"at","prompt"}|{"run","agent"?,"at","ev"}]}]}`, without the `progress` events
-- `{"t":"agent_run","rid":n,"provider":"claude","model":""?,"prompt":"...","selection":["id"],"draft":"id"?,"agent":"a1"?,"alone":true?,"task":"components"?}` (`draft` continues that draft, and the conversation with its main agent or with `agent`; `alone`: it must not share the work; with `task` the request carries the repeated pieces of the selection, or of the whole document, instead of its nodes)
+- `{"t":"talks","rid":n}`: what was said in the drafts of the project, for an editor that comes back: `{"ok":true,"talks":[{"draft","agents":[{"id","name","screen"}],"items":[{"run","agent"?,"at","prompt","parts":[{"id","name"}]?}|{"run","agent"?,"at","ev"}]}],"past":[…]}`, `past` as in `history.json` (`{"t":"past","past":{…}}` is pushed when a draft is closed), without the `progress` events
+- `{"t":"agent_run","rid":n,"provider":"claude","model":""?,"prompt":"...","selection":["id"],"attached":true?,"draft":"id"?,"agent":"a1"?,"alone":true?,"task":"components"?}` (`draft` continues that draft, and the conversation with its main agent or with `agent`; `attached`: the person added those nodes to the chat one by one, in that order, so the AI is told their numbers and the chat keeps them; `alone`: it must not share the work; with `task` the request carries the repeated pieces of the selection, or of the whole document, instead of its nodes)
 - `{"t":"agent_warm","rid":n,"provider","model"?,"draft"?,"agent"?}`: the person is about to ask. Starts the CLI if it can stay open; sends nothing to the model, answers `{"ok":true}` at once and never fails
 - `{"t":"agent_stop","rid":n,"run":"id"}`, or `"draft"` for all its agents
 

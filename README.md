@@ -32,11 +32,11 @@ Cada proyecto tiene su documento, sus colores, sus imágenes, sus borradores y s
 - **Papelera:** nada se borra del disco hasta que lo eliminas también de ella.
 - **Si vienes de la versión de un solo documento:** se convierte en tu primer proyecto al abrir. El archivo anterior queda en `data/document.backup.json`.
 
-Los borradores y lo hablado con la IA en cada uno se guardan y siguen ahí al volver a abrir. El historial de deshacer no: se pierde al cerrar bloodfg.
+Los borradores y lo hablado con la IA se guardan y siguen ahí al volver a abrir. La conversación también queda en el chat después de aceptar o descartar un borrador. El historial de deshacer no: se pierde al cerrar bloodfg.
 
 ## Movimiento
 
-En las propiedades de una capa, «Movimiento» dice qué hace: ir a otra pantalla, abrir un menú, cambiar de variante al pasar el mouse, aparecer al bajar, contar, moverse sin parar, abrir un enlace. **Con el scroll** una escena puede quedarse fija mientras la página pasa, y lo que tiene adentro se mueve, aparece o cambia; un texto puede encenderse palabra por palabra. También puedes pedírselo a la IA. «Reproducir» (P) muestra el diseño funcionando, y al exportar una pantalla con movimiento el HTML se mueve igual.
+En las propiedades de una capa, «Movimiento» dice qué hace: ir a otra pantalla, abrir un menú, cambiar de variante al pasar el mouse, aparecer al bajar, contar, moverse sin parar, abrir un enlace. **Con el scroll** una escena puede quedarse fija mientras la página pasa, y lo que tiene adentro se mueve, aparece o cambia; un texto puede encenderse palabra por palabra. Las capas también pueden mecerse, ir y venir despacio o seguir al mouse, para que una ilustración tenga vida. También puedes pedírselo a la IA. «Reproducir» (P) muestra el diseño funcionando, y al exportar una pantalla con movimiento el HTML se mueve igual.
 
 ## IAs
 
@@ -45,6 +45,8 @@ En las propiedades de una capa, «Movimiento» dice qué hace: ir a otra pantall
 - **Otras con MCP:** con bloodfg abierto, `npm run mcp-config -- "nombre del proyecto"` muestra la configuración.
 
 La IA trabaja en un borrador; el original no cambia hasta que lo aceptas.
+
+**Señalar lo que quieres cambiar.** Selecciona una capa y toca «Agregar al chat» (o Mayús+A). Queda en el chat como una ficha, y puedes sumar varias: llevan un número, así que alcanza con pedir «la 1 más grande y la 2 en verde». También sirve dentro de un borrador.
 
 **Una web de referencia.** Pega el enlace de una web en el pedido y el agente la mira antes de diseñar: su composición, sus letras y sus colores, para llegar a ese nivel sin copiarla. Solo abre las webs que tú escribes en el chat.
 

@@ -62,9 +62,10 @@ export function named(nodes, prompt) {
 /**
  * @param {{ nodes: any[], tokens: Record<string, string> }} doc @param {string[]} selection @param {string} prompt @param {string} [task] "components" = turn what is repeated into components
  * @param {string} [screen] the frame that the agent was given
+ * @param {boolean} [attached] the person added these nodes to the chat one by one, instead of having them selected
  * @returns {string} "" when there is nothing to tell
  */
-export function describe({ nodes, tokens }, selection, prompt, task, screen) {
+export function describe({ nodes, tokens }, selection, prompt, task, screen, attached) {
   if (task === 'components') return describeRepeats({ nodes }, selection);
   if (!nodes.length) return '[The document is empty: there is nothing to read, so start drawing without calling get_document.]';
   const byId = new Map(nodes.map(n => [n.id, n])), parts = [];
@@ -72,7 +73,10 @@ export function describe({ nodes, tokens }, selection, prompt, task, screen) {
   const picked = selection.filter(id => byId.has(id));
   if (picked.length) {
     const text = lines(compactAll(subtree(nodes, picked)));
-    parts.push(`The user has ${picked.length} node(s) selected: "this" or "these" means ${JSON.stringify(picked.slice(0, 200))}. ${text.length <= MAX_CHARS ? `They are, with everything inside:\n${text}` : 'They are too long to include: call get_selection.'}`);
+    const where = (/** @type {string} */ id) => { const up = []; for (let p = byId.get(byId.get(id).parent); p; p = byId.get(p.parent)) up.unshift(p.name); return up.length ? `, inside ${JSON.stringify(up.join(' > '))}` : ''; };
+    parts.push(`${attached
+      ? `The person added ${picked.length === 1 ? 'this node' : 'these nodes'} to the chat to say what the request is about:\n${picked.map((id, i) => `${i + 1}. ${id}, ${JSON.stringify(byId.get(id).name)}${where(id)}`).join('\n')}\nThey may call them by number, by name, or "this". Change only ${picked.length === 1 ? 'it' : 'them'} and what is inside, and leave the rest as it is, unless the request says more or the change forces it.`
+      : `The user has ${picked.length} node(s) selected: "this" or "these" means ${JSON.stringify(picked.slice(0, 200))}.`} ${text.length <= MAX_CHARS ? `They are, with everything inside:\n${text}` : 'They are too long to include: call get_selection.'}`);
   } else if (screen && byId.has(screen)) {
     const mine = subtree(nodes, [screen]), text = lines(compactAll(mine));
     parts.push(`Your screen as it is now${text.length <= MAX_CHARS ? '' : ', only its first levels: call get_document with the id of a part to see more'}:\n${text.length <= MAX_CHARS ? text : lines(outline(mine.map(n => (n.id === screen ? { ...n, parent: '' } : n)), 3)).slice(0, MAX_CHARS)}`);

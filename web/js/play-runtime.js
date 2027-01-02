@@ -167,13 +167,17 @@
       requestAnimationFrame(step);
     })(performance.now());
   }
+  const DRIFT = 28;
   function loop(el, r) {
-    if (calm || el.dataset.loops) return;
-    el.dataset.loops = '1';
+    if (calm || el.dataset.loops?.includes(r.what)) return;
+    el.dataset.loops = `${el.dataset.loops ?? ''} ${r.what}`;
     const o = { duration: r.ms, easing: EASE[r.ease], delay: r.wait, iterations: Infinity };
+    o.composite = 'add'; // several at once, as a branch that sways while it floats
     if (r.what === 'spin') return void el.animate([{ transform: 'rotate(0)' }, { transform: 'rotate(360deg)' }], o);
     if (r.what === 'float') return void el.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(-10px)' }, { transform: 'translateY(0)' }], o);
-    if (r.what === 'pulse') return void el.animate([{}, { opacity: 0.45 }, {}], o);
+    if (r.what === 'sway') { el.style.transformOrigin ||= '50% 100%'; return void el.animate([{ transform: 'rotate(0)' }, { transform: 'rotate(1.6deg)' }, { transform: 'rotate(0)' }, { transform: 'rotate(-1.6deg)' }, { transform: 'rotate(0)' }], o); }
+    if (r.what === 'drift') return void el.animate([{ transform: 'translateX(0)' }, { transform: `translateX(${DRIFT}px)` }, { transform: 'translateX(0)' }, { transform: `translateX(${-DRIFT}px)` }, { transform: 'translateX(0)' }], o);
+    if (r.what === 'pulse') return void el.animate([{}, { opacity: 0.45 }, {}], { ...o, composite: 'replace' });
     // A band without end: what it holds, repeated until it fills the box, moves by one repetition.
     const kids = [...el.children], css = getComputedStyle(el), free = css.display !== 'flex', gap = parseFloat(css.columnGap) || 0;
     if (!kids.length) return;
@@ -193,6 +197,7 @@
     }
     el.style.width = `${el.offsetWidth}px`; el.style.height = `${height}px`;
     el.append(band);
+    o.composite = 'replace';
     const path = [{ transform: 'translateX(0)' }, { transform: `translateX(${-width}px)` }];
     band.animate(r.what === 'left' ? path : path.reverse(), o);
   }
@@ -251,10 +256,10 @@
     el.style.top = wide ? '0' : '88px';
   }
   function tie(root) {
-    const mine = [root, ...all('[data-do]', root)].filter(el => rules(el).some(r => r.when === 'scroll'));
+    const mine = [root, ...all('[data-do]', root)].filter(el => rules(el).some(r => r.when === 'scroll' || r.when === 'mouse' || r.what === 'drift'));
     mine.filter(pinned).forEach(pin);
     tied = mine.flatMap(el => {
-      const list = rules(el).filter(r => r.when === 'scroll' && r.what !== 'pin');
+      const list = rules(el).filter(r => (r.when === 'scroll' && r.what !== 'pin') || r.when === 'mouse' || r.what === 'drift');
       if (!list.length) return [];
       let box = el;
       while (box && box !== root && !pinned(box)) box = box.parentElement;
@@ -266,7 +271,7 @@
         for (const p of parts) { if (!p.trim()) { el.append(p); continue; } const s = document.createElement('span'); s.className = 'word'; s.ariaHidden = 'true'; s.textContent = p; el.append(s); words.push(s); }
       }
       // A picture that fills its frame is a little larger when it moves, so that no edge shows.
-      const up = el.parentElement, css = getComputedStyle(el), far = Math.max(0, ...list.filter(r => r.far !== undefined || ['up', 'down', 'left', 'right'].includes(r.what)).map(r => r.far ?? 80));
+      const up = el.parentElement, css = getComputedStyle(el), far = Math.max(0, ...list.map(r => r.far ?? { up: 80, down: 80, left: 80, right: 80, follow: 16, away: 16, drift: DRIFT }[r.what] ?? 0));
       const fills = !held || el !== held ? el.offsetWidth >= up.offsetWidth - 1 && el.offsetHeight >= up.offsetHeight - 1 && css.position === 'absolute' : false;
       return [{ el, rules: list, scene, words, base: parseFloat(css.opacity), cover: fills && far ? 1 + 2 * far / Math.min(el.offsetWidth, el.offsetHeight) : 1, from: 0, to: 1, first: false }];
     });
@@ -295,13 +300,15 @@
       const way = clamp((scrollY - t.from) / (t.to - t.from));
       let x = 0, y = 0, scale = t.cover, seen = 1;
       for (const r of t.rules) {
+        if (r.when === 'loop') continue;
+        if (r.when === 'mouse') { if (!calm) { const d = (r.far ?? 16) * (r.what === 'away' ? -1 : 1); x += hand.x * d; y += hand.y * d; } continue; }
         const [a, b] = part(r, t), k = curves[r.ease]?.(clamp((way * 100 - a) / (b - a))) ?? 0;
         if (r.what === 'appear') { seen *= k; continue; }
         if (r.what === 'fade') { seen *= 1 - k; continue; }
         if (r.what === 'words') { t.words.forEach((w, i) => { w.style.opacity = String(0.16 + 0.84 * clamp(k * (t.words.length + 2) - i)); }); continue; }
         if (calm) continue;
-        if (r.what === 'grow') scale *= 1 + 0.25 * k;
-        else if (r.what === 'shrink') scale *= 1.25 - 0.25 * k;
+        if (r.what === 'grow') scale *= 1 + ((r.size ?? 125) / 100 - 1) * k;
+        else if (r.what === 'shrink') scale *= 1 + ((r.size ?? 125) / 100 - 1) * (1 - k);
         else { const d = (r.far ?? 80) * (t.first ? k : k - 0.5); if (r.what === 'up') y -= d; if (r.what === 'down') y += d; if (r.what === 'left') x -= d; if (r.what === 'right') x += d; }
       }
       const s = t.el.style;
@@ -309,6 +316,21 @@
       s.translate = x || y ? `${x}px ${y}px` : ''; s.scale = scale === 1 ? '' : String(scale);
     }
   }
+  // Layers that follow the mouse arrive a little after it, which is what gives them weight.
+  const hand = { x: 0, y: 0 }, aim = { x: 0, y: 0 };
+  let reaching = false;
+  function reach() {
+    hand.x += (aim.x - hand.x) * 0.08; hand.y += (aim.y - hand.y) * 0.08;
+    reaching = Math.abs(aim.x - hand.x) + Math.abs(aim.y - hand.y) > 0.002;
+    follow();
+    if (reaching) requestAnimationFrame(reach);
+  }
+  addEventListener('pointermove', e => {
+    if (calm || e.pointerType !== 'mouse' || !tied.some(t => t.rules.some(r => r.when === 'mouse'))) return;
+    aim.x = e.clientX / innerWidth * 2 - 1; aim.y = e.clientY / innerHeight * 2 - 1;
+    if (!reaching) { reaching = true; requestAnimationFrame(reach); }
+  }, { passive: true });
+
   let asked = false;
   addEventListener('scroll', () => { if (!asked && tied.length) { asked = true; requestAnimationFrame(() => { asked = false; follow(); }); } }, { passive: true });
 

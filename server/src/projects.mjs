@@ -10,6 +10,7 @@ import { sniff } from './assets.mjs';
 import { renameWithRetry, writeAtomic } from './store.mjs';
 import { Refusal } from './refusal.mjs';
 import { FILE as GUIDES } from './guides.mjs';
+import { HISTORY } from './history.mjs';
 
 const ID = /^p[0-9a-f]{12}$/, UNFINISHED = /^\.new-p[0-9a-f]{12}$/;
 const THUMB = /^thumb-([0-9a-z]+-[0-9a-z]+)\.webp$/, MAX_THUMB = 600_000;
@@ -212,6 +213,7 @@ function copyProject(from, to) {
   fs.utimesSync(b, atime, mtime);
   copyFolder(path.join(from, 'assets'), path.join(to, 'assets'));
   copyFolder(path.join(from, 'drafts'), path.join(to, 'drafts'));
+  if (fs.existsSync(path.join(from, HISTORY))) fs.copyFileSync(path.join(from, HISTORY), path.join(to, HISTORY));
   if (fs.existsSync(path.join(from, 'project.json'))) copyGuides(from, to); // in the old single document the folder is the data folder
 }
 

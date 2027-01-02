@@ -284,6 +284,11 @@ function motionProblems(roots, byId, kids, box) {
   let moves = false;
   const clicks = (/** @type {Node} */ n) => { for (let m = n, i = 0; m && i < 20; m = byId.get(m.source), i++) if (/(^|, )click /.test(m.motion ?? '')) return true; return false; };
   const inner = (/** @type {Node} */ n) => clicks(n) || (kids.get(n.id) ?? []).some(inner);
+  /** Whether what it holds fades with the scroll and nothing else ever moves. @param {Node} n */
+  const still = n => {
+    const all = (/** @type {Node} */ x) => [...readMotion(x.motion), ...(kids.get(x.id) ?? []).flatMap(all)], held = (kids.get(n.id) ?? []).flatMap(all);
+    return held.some(x => x.when === 'scroll' && (x.what === 'appear' || x.what === 'fade')) && !held.some(x => x.when === 'loop' || x.when === 'mouse' || (x.when === 'scroll' && ['up', 'down', 'left', 'right', 'grow', 'shrink'].includes(x.what)));
+  };
   const visit = (/** @type {Node} */ n) => {
     if (n.motion) moves = true;
     if (n.type === 'frame' && !byId.get(n.id)?.component && /\b(button|bot[oó]n|cta|link|enlace)\b/i.test(n.name)) {
@@ -310,7 +315,8 @@ function motionProblems(roots, byId, kids, box) {
       if (rule.what === 'pin') {
         const a = box.get(n.id), b = box.get(n.parent);
         if (!b) out.push(`Motion: ${label(n)} has "scroll pin" but it is not inside another frame.`);
-        else if (a && b.h < a.h * 1.5) out.push(`Motion: ${label(n)} is ${r(a.h)}px high and stays while its parent passes, but ${label(byId.get(n.parent))} is only ${r(b.h)}px. Make the parent 2 to 5 times as high, with the rest of the scene in it.`);
+        else if (still(n)) out.push(`Motion: in the pinned ${label(n)} things only appear and fade, which looks like slides. Paint the backdrop, the protagonist and what is nearest apart, move each one differently ("scroll up 40px", "scroll grow 135%", "scroll up 420px") and give something a slow loop (sway, drift, float).`);
+        if (a && b && b.h < a.h * 1.5) out.push(`Motion: ${label(n)} is ${r(a.h)}px high and stays while its parent passes, but ${label(byId.get(n.parent))} is only ${r(b.h)}px. Make the parent 2 to 5 times as high, with the rest of the scene in it.`);
       }
       if (rule.what === 'words' && n.type !== 'text') out.push(`Motion: ${label(n)} has "scroll words" and is not a text.`);
       if (rule.what === 'count' && !/\d/.test(n.text ?? '')) out.push(`Motion: ${label(n)} counts, but its text has no number.`);
