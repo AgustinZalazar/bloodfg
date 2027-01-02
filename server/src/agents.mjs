@@ -21,7 +21,7 @@ import { boardId, drawTask, listDrawings, reserve } from './drawings.mjs';
 
 const MCP_SCRIPT = fileURLToPath(new URL('./mcp-stdio.mjs', import.meta.url));
 const MAX_PROMPT = 50_000;
-const MAX_RUNS = 4;    // at work at the same time; the others wait for their turn
+const MAX_RUNS = 5;    // at work at the same time; the others wait for their turn
 const MAX_QUEUE = 24;  // with the ones at work
 const MAX_TASKS = 8, MAX_TEAM = 12, MAX_TASK = 8000;
 const PROGRESS_MS = 250;
@@ -102,7 +102,7 @@ export class AgentManager {
    * @param {(draft: string, agent: import('./drafts.mjs').Agent) => void} o.addAgent
    * @param {(draft: string) => any[]} o.nodes
    * @param {(draft: string, label: string, ops: any[]) => any} o.apply
-   * @param {(draft: string, node: string) => boolean} o.screen whether that is a top-level frame of the draft
+   * @param {(draft: string, node: string) => boolean} o.screen whether that is a screen of the draft, or a section of one
    * @param {(run: string, draft: string, agent: string, ev: any) => void} o.emit
    * @param {(draft: string, agent: string) => string[]} [o.earlier] what was asked to it before the current request
    * @param {() => string} [o.guides] the rules and skills of the person
@@ -306,7 +306,7 @@ export class AgentManager {
         used.add(t.agent);
       } else {
         if (!text(t.name, 60)) return bad(`Task ${i}: give it a "name" of at most 60 characters.`, 'bad_value');
-        if (t.screen !== undefined && !(typeof t.screen === 'string' && this.o.screen(draft, t.screen))) return bad(`Task ${i}: there is no top-level frame "${String(t.screen).slice(0, 64)}". Create the screens first.`, 'unknown_node');
+        if (t.screen !== undefined && !(typeof t.screen === 'string' && this.o.screen(draft, t.screen))) return bad(`Task ${i}: there is no screen or section "${String(t.screen).slice(0, 64)}". Create the frames first.`, 'unknown_node');
       }
     }
     const fresh = tasks.filter(t => t.agent === undefined);

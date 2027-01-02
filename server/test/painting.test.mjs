@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { paintJob } from '../src/painting.mjs';
+import { colorsOf, paintJob, repaint } from '../src/painting.mjs';
 import { allowed, isPublic, lookAt } from '../src/site.mjs';
 import { findBrowser, installedBrowser } from '../src/render.mjs';
 import { scaled } from '../src/drawings.mjs';
@@ -26,6 +26,16 @@ test('an SVG becomes an image of the project, in every texture', { skip }, async
   // Nothing in it runs nor leaves the page, and the browser goes on working.
   assert.ok((await post(app, '/api/paint', s.token, { svg: '<svg viewBox="0 0 9 9" onload="while(1);"><style>@import url(http://127.0.0.1:1/x.css);</style><rect width="9" height="9"/></svg>', w: 90, h: 90 })).ok);
   assert.equal((await post(app, '/api/paint', 'nope', { svg: half, w: 9, h: 9 })).error.code, 'unauthorized');
+});
+
+test('a picture is painted again in other colors', { skip }, async t => {
+  const app = await serve(t, { createEngine: undefined }), s = await session(app), ask = body => post(app, '/api/paint', s.token, body);
+  const one = await ask({ svg: half.replace('#ff0000', '#F00'), w: 200, h: 100, texture: 'dots' }); assert.deepEqual(one.colors, ['#ff0000']);
+  const two = await ask({ from: one.id, colors: { '#ff0000': '#0000ff' }, add: '<circle cx="75" cy="25" r="9" fill="#00ff00"/>' });
+  assert.ok(two.ok, JSON.stringify(two).slice(0, 200)); assert.notEqual(two.id, one.id); assert.deepEqual([two.w, two.colors], [200, ['#0000ff', '#00ff00']]);
+  assert.match((await ask({ from: one.id, colors: { '#123456': '#0000ff' } })).error.message, /does not have #123456. Its colors are: #ff0000/);
+  assert.match((await ask({ from: '../x', colors: {} })).error.message, /"from"/); assert.match(repaint({ svg: half }, { colors: { red: '#000000' } }).error.error.message, /#rrggbb/);
+  assert.deepEqual(colorsOf('#abc #aabbcc #11223344'), ['#aabbcc']);
 });
 
 test('what cannot be painted says why, and the size is that of the request', () => {

@@ -5,6 +5,32 @@ import { fail } from './engine.mjs';
 export const TEXTURES = /** @type {const} */ (['none', 'grain', 'dots', 'brush', 'halftone']);
 const MAX_SVG = 120_000, MAX_SIDE = 3000, PIXELS = 5_000_000;
 
+const COLOR = /^#[0-9a-f]{6}$/i;
+/**
+ * A picture painted again: the same scene with other colors, and perhaps something more in it.
+ * @param {any} old what it was painted with @param {any} o { colors?, add?, name?, w?, h?, texture?, size?, amount? }
+ * @returns {{ error: ReturnType<typeof fail> } | { ask: any }}
+ */
+export function repaint(old, o) {
+  const bad = (/** @type {string} */ m) => ({ error: fail('bad_value', m) });
+  if (!old) return bad('"from" must be the id of a picture that was painted with paint_image in this project.');
+  const { colors = {}, add = '' } = o, pairs = Object.entries(colors);
+  if (pairs.length > 60 || pairs.some(([a, b]) => !COLOR.test(a) || typeof b !== 'string' || !COLOR.test(b))) return bad('"colors" goes from a color of the picture to another one, both "#rrggbb", at most 60.');
+  const change = new Map(pairs.map(([a, b]) => [a.toLowerCase(), b])), used = new Set();
+  let svg = old.svg.replace(/#[0-9a-f]{6}(?![0-9a-f])|#[0-9a-f]{3}(?![0-9a-f])/gi, (/** @type {string} */ c) => {
+    const long = (c.length === 4 ? `#${[...c.slice(1)].map(x => x + x).join('')}` : c).toLowerCase(), to = change.get(long);
+    if (to) used.add(long);
+    return to ?? c;
+  });
+  const lost = [...change.keys()].filter(c => !used.has(c));
+  if (lost.length) return bad(`The picture does not have ${lost.slice(0, 8).join(', ')}. Its colors are: ${colorsOf(old.svg).join(', ')}.`);
+  if (typeof add !== 'string') return bad('"add" is a piece of SVG.');
+  if (add) svg = svg.replace(/<\/svg>\s*$/, () => `${add}</svg>`);
+  return { ask: { ...old, ...Object.fromEntries(['name', 'w', 'h', 'texture', 'size', 'amount'].filter(k => o[k] !== undefined).map(k => [k, o[k]])), svg } };
+}
+/** @param {string} svg */
+export const colorsOf = svg => [...new Set((svg.match(/#[0-9a-f]{6}(?![0-9a-f])|#[0-9a-f]{3}(?![0-9a-f])/gi) ?? []).map(c => (c.length === 4 ? `#${[...c.slice(1)].map(x => x + x).join('')}` : c).toLowerCase()))].slice(0, 60);
+
 /** @param {any} o what the AI sent @returns {{ error: ReturnType<typeof fail> } | { job: any, name: string }} */
 export function paintJob(o) {
   const bad = (/** @type {string} */ m) => ({ error: fail('bad_value', m) }), num = (/** @type {any} */ v, /** @type {number} */ a, /** @type {number} */ b) => typeof v === 'number' && v >= a && v <= b;

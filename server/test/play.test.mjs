@@ -19,6 +19,13 @@ test('rules are read and written the same', () => {
   assert.deepEqual(readMotion(''), []);
 });
 
+test('the rules of the scroll and the links are read and reach the page', () => {
+  const s = 'scroll up 120px 20-45% out, scroll pin, scroll fade, click visit https://a.com/x?b=1&c=2';
+  assert.equal(writeMotion(readMotion(s)), s); assert.equal(aimAgain(s, () => 'z'), s);
+  const { html } = buildPlay(engine(), made([...transferTest, { op: 'update', id: 'low', set: { motion: s } }]), 'home'), at = html.split('<script>')[0];
+  assert.match(at, /far[^:]{1,8}:120,[^:]{1,8}part[^:]{1,8}:\[20,45\]/); assert.match(at, /https:\/\/a\.com\/x\?b=1&(amp;|#38;)c=2/);
+});
+
 test('the page of the engine is read whole', () => {
   const doc = made(transferTest), e = engine();
   e.call({ cmd: 'load', file: { version: 1, nodes: doc.nodes, tokens: doc.tokens } });

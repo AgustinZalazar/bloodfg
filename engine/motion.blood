@@ -44,10 +44,11 @@ priv fn pieces(s: str) -> Vec<str> fails { Fault } {
 /// What can happen at each moment.
 priv fn deeds(when: str) -> str {
     match when {
-        "click" => "go open close back show state next prev"
+        "click" => "go open close back show state next prev visit"
         "hover" | "press" => "state lift grow shrink dim"
         "load" | "view" => "fade up down left right zoom count"
         "loop" => "left right float pulse spin"
+        "scroll" => "pin up down left right grow shrink appear fade words"
         _ => ""
     }
 }
@@ -62,11 +63,43 @@ priv fn millis(s: str) -> Option<f64> {
     if x >= 0.0 && x <= MAX_WAIT { .Some(x) } else { .None }
 }
 
+/// How far something moves with the scroll, written as `120px`.
+priv fn pixels(s: str) -> Option<f64> {
+    if !s.ends_with("px") { return .None }
+    let x = decimal(s[0..s.len() - 2]) ?? -1.0
+    if x >= 0.0 && x <= 5000.0 { .Some(x) } else { .None }
+}
+
+/// The part of the way in which something happens, written as `20-45%`.
+priv fn stretch(s: str) -> Option<(f64, f64)> {
+    if !s.ends_with("%") { return .None }
+    let ends: str = s[0..s.len() - 1].clone()
+    let parts = ends.split("-")
+    if parts.len() != 2 { return .None }
+    let a = decimal(parts[0]) ?? -1.0
+    let b = decimal(parts[1]) ?? -1.0
+    if a >= 0.0 && b > a && b <= 100.0 { .Some((a, b)) } else { .None }
+}
+
+/// An address of the web, with only the characters that one can have.
+priv fn good_url(s: str) -> bool {
+    if !(s.starts_with("https://") || s.starts_with("http://")) || s.len() > 500 || s.len() < 11 { return false }
+    let b: [u8] = s
+    let extra: [u8] = "-._~:/?#@!$$&*+=%;"
+    for c in b {
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { continue }
+        let known = false
+        for e in extra { if e == c { known = true } }
+        if !known { return false }
+    }
+    true
+}
+
 /// One rule in its tidy form.
 priv fn tidy_rule(w: [str]) -> str fails { Fault } {
     let when = w[0].clone()
     let can = deeds(when)
-    if can == "" { fail bad_motion("\"${cut(when)}\" is not a moment; use one of: click, hover, press, load, view, loop") }
+    if can == "" { fail bad_motion("\"${cut(when)}\" is not a moment; use one of: click, hover, press, load, view, loop, scroll") }
     if w.len() < 2 || !in_list(can, w[1]) { fail bad_motion("after \"$when\" goes one of: ${can.replace(" ", ", ")}") }
     let what = w[1].clone()
     let out: str = "$when $what"
@@ -76,6 +109,12 @@ priv fn tidy_rule(w: [str]) -> str fails { Fault } {
         out.push(" ${w[2]}")
         i = 3
     }
+    if what == "visit" {
+        if w.len() < 3 || !good_url(w[2]) { fail bad_motion("\"visit\" needs a whole address, like \"click visit https://example.com/download\"") }
+        out.push(" ${w[2]}")
+        i = 3
+    }
+    if when == "scroll" { return scroll_rule(w, move out)? }
     if what == "state" {
         if w.len() < 3 || !w[2].starts_with("[") { fail bad_motion("\"state\" needs the variant to change to, like \"$when state [State=hover]\"") }
         let text: str = w[2][1..w[2].len() - 1].clone()
@@ -102,6 +141,25 @@ priv fn tidy_rule(w: [str]) -> str fails { Fault } {
     if long is .Some(x) { out.push(" ${num(x)}ms") }
     if ease != "" { out.push(" $ease") }
     if wait is .Some(x) { out.push(" +${num(x)}ms") }
+    out
+}
+
+/// What goes with the scroll has no time: it says how far and in which part of the way.
+priv fn scroll_rule(w: [str], move out: str) -> str fails { Fault } {
+    let what = w[1].clone()
+    let far: Option<f64> = .None
+    let part: Option<(f64, f64)> = .None
+    let ease: str = ""
+    for i in 2..w.len() {
+        let p = w[i].clone()
+        if what != "pin" && far.is_none() && in_list("up down left right", what) && pixels(p).is_some() { far = pixels(p) }
+        else if what != "pin" && part.is_none() && stretch(p).is_some() { part = stretch(p) }
+        else if what != "pin" && ease == "" && in_list(EASES, p) { ease = move p }
+        else { fail bad_motion("\"${cut(p)}\" does not fit in \"scroll $what\"; \"scroll pin\" goes alone, and after the others go a part of the way (\"20-45%\"), an easing and, for up, down, left and right, a distance (\"120px\")") }
+    }
+    if far is .Some(x) { out.push(" ${num(x)}px") }
+    if part is .Some(x) { out.push(" ${num(x.0)}-${num(x.1)}%") }
+    if ease != "" { out.push(" $ease") }
     out
 }
 

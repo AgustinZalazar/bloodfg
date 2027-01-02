@@ -49,24 +49,24 @@ test('the main agent shares the work, each one draws its part, and the person ca
 });
 
 test('more agents than places wait for their turn, and all stop together', async t => {
-  const { c } = await setup(t), tasks = Array.from({ length: 6 }, (_, i) => ({ name: `T${i}`, task: `hang ${i}` }));
+  const { c } = await setup(t), tasks = Array.from({ length: 7 }, (_, i) => ({ name: `T${i}`, task: `hang ${i}` }));
   const r = await share(c, tasks); await c.ended(r.run);
   const at = k => c.seen.filter(m => m.draft === r.draft && m.agent && m.ev?.k === k).length;
-  await c.until(() => at('start') === 4); assert.ok(at('wait') >= 2);
+  await c.until(() => at('start') === 5); assert.ok(at('wait') >= 2);
   const first = c.seen.find(m => m.agent === 'a1' && m.ev?.k === 'start');
-  assert.equal((await c.send({ t: 'agent_run', provider: 'fake', prompt: 'x', draft: r.draft, agent: 'a6' })).error.code, 'conflict', 'one that waits is busy');
-  await c.send({ t: 'agent_stop', run: first.run }); await c.until(() => at('start') === 5);
-  const mine = await run(c, 'env me', { draft: r.draft }); // the main one, while they work: before the sixth
+  assert.equal((await c.send({ t: 'agent_run', provider: 'fake', prompt: 'x', draft: r.draft, agent: 'a7' })).error.code, 'conflict', 'one that waits is busy');
+  await c.send({ t: 'agent_stop', run: first.run }); await c.until(() => at('start') === 6);
+  const mine = await run(c, 'env me', { draft: r.draft }); // the main one, while they work: before the seventh
   await c.until(m => m.run === mine.run && m.ev?.k === 'wait');
-  await c.send({ t: 'agent_stop', draft: r.draft }); await c.until(() => at('error') === 6);
-  assert.equal(at('start'), 5, 'none started while the others stopped'); assert.deepEqual((await c.ended(mine.run)).ev, { k: 'error', message: 'Stopped.' });
+  await c.send({ t: 'agent_stop', draft: r.draft }); await c.until(() => at('error') === 7);
+  assert.equal(at('start'), 6, 'none started while the others stopped'); assert.deepEqual((await c.ended(mine.run)).ev, { k: 'error', message: 'Stopped.' });
 });
 
 test('what cannot be shared says why, and changes nothing', async t => {
   const { app, c } = await setup(t), two = [{ name: 'A', task: 'a' }, { name: 'B', task: 'b' }];
   const say = async (tasks, more) => { const r = await share(c, tasks, more); await c.ended(r.run); assert.deepEqual(app.work.use(app.project).drafts.agents(r.draft), []); return of(c, r.draft).filter(e => e.k === 'text').at(-1).text; };
   const said = await Promise.all([say(two, { alone: true }), say([two[0]]), say([two[0], { name: 'B', screen: 'zz', task: 'b' }]), say([{ task: 'b' }, two[0]])]);
-  [/done by you alone/, /not worth sharing/, /no top-level frame "zz"/, /give it a "name"/].forEach((re, i) => assert.match(said[i], re));
+  [/done by you alone/, /not worth sharing/, /no screen or section "zz"/, /give it a "name"/].forEach((re, i) => assert.match(said[i], re));
   assert.match(await say([{ agent: 'a9', task: 'b' }]), /no agent "a9"/);
   const { token } = await session(app), r = await fetch(`${app.url}/api/share`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ tasks: two }) });
   assert.match((await r.json()).error.message, /no request to share/);

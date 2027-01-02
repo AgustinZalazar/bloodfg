@@ -112,6 +112,7 @@ export function inspect(raw, resolved, rootId = '') {
       const a = box.get(l[i].id), b = box.get(l[j].id);
       const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
       if (w <= EPS || h <= EPS) continue;
+      if ([l[i], l[j]].some(n => /scroll (appear|fade)/.test(n.motion ?? ''))) continue; // one after the other, as the page moves
       // Something drawn completely on top of a frame is normal: a badge on its card.
       const onTop = l[i].type !== 'text' && w >= b.w - EPS && h >= b.h - EPS;
       if (onTop && l[i].parent) continue;
@@ -123,7 +124,7 @@ export function inspect(raw, resolved, rootId = '') {
   if (!rootId) overlaps(roots.filter(n => box.has(n.id)), 'on the page');
   for (const n of roots) visit(n, 0);
   readable(texts, resolved, box, reported, warnings);
-  warnings.push(...motionProblems(roots, byId, kids));
+  warnings.push(...motionProblems(roots, byId, kids, box));
   if (unnamed.length) warnings.push(`Default names: ${unnamed.slice(0, 20).join(', ')}${unnamed.length > 20 ? ` and ${unnamed.length - 20} more` : ''}. Set a descriptive "name".`);
 
   const cut = lines.length > MAX_LINES;
@@ -275,11 +276,21 @@ const contrast = (a, b) => { const [x, y] = [light(a), light(b)]; return (Math.m
 
 /**
  * Rules of `motion` that would do nothing when the design is played.
- * @param {Node[]} roots @param {Map<string, Node>} byId @param {Map<string, Node[]>} kids
+ * @param {Node[]} roots @param {Map<string, Node>} byId @param {Map<string, Node[]>} kids @param {Map<string, any>} box
  */
-function motionProblems(roots, byId, kids) {
+function motionProblems(roots, byId, kids, box) {
   /** @type {string[]} */ const out = [];
+  /** @type {string[]} */ const dead = [];
+  let moves = false;
+  const clicks = (/** @type {Node} */ n) => { for (let m = n, i = 0; m && i < 20; m = byId.get(m.source), i++) if (/(^|, )click /.test(m.motion ?? '')) return true; return false; };
+  const inner = (/** @type {Node} */ n) => clicks(n) || (kids.get(n.id) ?? []).some(inner);
   const visit = (/** @type {Node} */ n) => {
+    if (n.motion) moves = true;
+    if (n.type === 'frame' && !byId.get(n.id)?.component && /\b(button|bot[oó]n|cta|link|enlace)\b/i.test(n.name)) {
+      let led = inner(n);
+      for (let m = byId.get(n.parent); m && !led; m = byId.get(m.parent)) led = clicks(m) || m.component === 'main' || m.component === 'set';
+      if (!led) dead.push(n.id);
+    }
     // A layer that only repeats the rule of its component is reported there.
     const repeated = n.source && byId.get(n.source)?.motion === n.motion;
     if (n.motion && !repeated) for (const rule of readMotion(n.motion)) {
@@ -296,10 +307,17 @@ function motionProblems(roots, byId, kids) {
         if (set?.component !== 'set') out.push(`Motion: ${label(n)} has "state [${rule.variant}]" but no variants. Make it a component with variants, or use lift, grow, shrink or dim.`);
         else if (!(kids.get(set.id) ?? []).some(v => asked.every(a => v.variant.split(', ').includes(a)))) out.push(`Motion: ${label(n)} has "state [${rule.variant}]", and ${label(set)} has only: ${(kids.get(set.id) ?? []).map(v => v.variant).join(' | ')}.`);
       }
+      if (rule.what === 'pin') {
+        const a = box.get(n.id), b = box.get(n.parent);
+        if (!b) out.push(`Motion: ${label(n)} has "scroll pin" but it is not inside another frame.`);
+        else if (a && b.h < a.h * 1.5) out.push(`Motion: ${label(n)} is ${r(a.h)}px high and stays while its parent passes, but ${label(byId.get(n.parent))} is only ${r(b.h)}px. Make the parent 2 to 5 times as high, with the rest of the scene in it.`);
+      }
+      if (rule.what === 'words' && n.type !== 'text') out.push(`Motion: ${label(n)} has "scroll words" and is not a text.`);
       if (rule.what === 'count' && !/\d/.test(n.text ?? '')) out.push(`Motion: ${label(n)} counts, but its text has no number.`);
     }
     (kids.get(n.id) ?? []).forEach(visit);
   };
   roots.forEach(visit);
+  if (moves && dead.length) out.push(`These lead nowhere when the design is played: ${dead.slice(0, 20).join(', ')}. Give each one "click go <id of a screen or section>", "click open <id>" or "click visit <address that the person gave>". If it shows a button in a picture of the product, change its name.`);
   return out;
 }

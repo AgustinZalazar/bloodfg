@@ -81,6 +81,17 @@ export class Assets {
   /** @param {string} id */
   has(id) { return this.images.has(id); }
 
+  /** What an AI painted a picture with, to paint it again in other colors. It is only a help: without it, only that is lost. @param {string} id @param {any} recipe */
+  keepRecipe(id, recipe) {
+    if (!this.images.has(id)) return;
+    try { fs.writeFileSync(path.join(this.dir, `${id}.paint.json`), JSON.stringify(recipe)); } catch (e) { console.error(/** @type {Error} */ (e).message); }
+  }
+  /** @param {unknown} id @returns {any} */
+  recipe(id) {
+    if (typeof id !== 'string' || !ID.test(id)) return null;
+    try { return JSON.parse(fs.readFileSync(path.join(this.dir, `${id}.paint.json`), 'utf8')); } catch { return null; }
+  }
+
   /** @param {string} id @returns {{ type: string, body: Buffer } | null} */
   read(id) {
     const i = this.images.get(id);
