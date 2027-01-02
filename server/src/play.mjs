@@ -265,7 +265,7 @@ export function buildPlay(engine, doc, start) {
       }
       const left = rules.filter(r => !plain.includes(r)).map(r => {
         const hit = r.to ? aim(n, r.to) : null;
-        return r.to && !hit ? null : { when: r.when, what: r.what, ...(hit && { key: hit.id }), ...(r.way && { way: r.way }), ms: r.ms, ease: r.ease, wait: r.wait };
+        return r.to && !hit ? null : { when: r.when, what: r.what, ...(hit && { key: hit.id }), ...(r.way && { way: r.way }), ...(r.url && { url: r.url }), ...(r.far !== null && { far: r.far }), ...(r.part && { part: r.part }), ms: r.ms, ease: r.ease, wait: r.wait };
       }).filter(Boolean);
       if (left.length) el.attrs['data-do'] = JSON.stringify(left);
       if (left.some(r => r?.when === 'click')) { el.attrs['data-click'] = ''; if (el.tag !== 'button') Object.assign(el.attrs, { role: 'button', tabindex: '0' }); }
@@ -321,6 +321,9 @@ body{overflow-x:clip}
 .layer.wide>.sheet{margin:0 auto auto}
 .unseen{opacity:0!important}
 .still,.still *{transition:none!important;animation:none!important}
+.rail{position:absolute;pointer-events:none}
+.rail>*{pointer-events:auto}
+.word{transition:opacity .15s linear}
 .band{display:flex;height:100%;width:max-content;will-change:transform}
 [data-click]{cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent}
 [data-click]:focus-visible{outline:2px solid #2f6df6;outline-offset:2px}
@@ -329,5 +332,5 @@ body{overflow-x:clip}
 `;
 
 /** The policy of the page: its own script and nothing from outside, and no access to the editor. @param {string} hash of the script */
-export const playPolicy = hash => `sandbox allow-scripts; default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'`;
+export const playPolicy = hash => `sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'`;
 export { RUNTIME };

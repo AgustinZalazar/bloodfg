@@ -77,7 +77,10 @@ export class Project {
       guides: () => { try { return this.guides(); } catch (e) { console.error(`Project ${id}: ${/** @type {Error} */ (e).message}`); return ''; } },
       nodes: draft => this.ask({ cmd: 'doc', target: draft }).nodes,
       apply: (draft, label, ops) => { const { res, notify } = this.run({ cmd: 'apply', target: draft, label, ops }); notify(); return res; },
-      screen: (draft, node) => this.ask({ cmd: 'doc', target: draft }).nodes.some((/** @type {any} */ n) => n.id === node && n.type === 'frame' && !n.parent),
+      screen: (draft, node) => { // or a section of one
+        const { nodes } = this.ask({ cmd: 'doc', target: draft }), n = nodes.find((/** @type {any} */ x) => x.id === node);
+        return n?.type === 'frame' && !n.component && !n.source && (!n.parent || nodes.some((/** @type {any} */ x) => x.id === n.parent && !x.parent && !x.component));
+      },
       describe: (draft, agent, selection, prompt, task) => {
         const d = this.engine.call({ cmd: 'doc', target: draft });
         if (!d.ok) return '';

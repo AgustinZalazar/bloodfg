@@ -2,7 +2,7 @@
 // draws for the AIs uses it: see server/src/render.mjs. An SVG in an <img> runs no scripts and asks
 // for no files.
 
-/** The same numbers every time, so that the same request gives the same picture. */
+/** The same numbers every time, so that a scene painted again in other colors has its marks in the same places. */
 function dice(seed) {
   return () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
@@ -55,7 +55,7 @@ export async function paintSvg(o) {
     await new Promise((ok, bad) => { img.onload = ok; img.onerror = () => bad(new Error('BAD_SVG')); img.src = url; });
     const w = Math.round(o.w * o.scale), h = Math.round(o.h * o.scale), canvas = document.createElement('canvas');
     canvas.width = w; canvas.height = h;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true }), rnd = dice(o.svg.length * 7919 + w);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true }), rnd = dice(w * 7919 + h);
     ctx.drawImage(img, 0, 0, w, h);
     const px = ctx.getImageData(0, 0, w, h).data;
     let seen = 0; for (let i = 3; i < px.length; i += 400) if (px[i]) seen++;

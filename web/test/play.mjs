@@ -109,6 +109,33 @@ try {
     await js("document.querySelectorAll('[data-one]').forEach((e, i) => { if (i === 1 && !e.classList.contains('on')) e.click(); })"); await sleep(300);
     await click(does('go', 'help')); await until("document.querySelector('[data-key=help]')?.offsetHeight");
   });
+  await step('a scene stays while the page goes by, and what it holds changes with the scroll', async () => {
+    const node = n => ({ op: 'create', node: { type: 'frame', name: n.id, x: 0, y: 0, ...n } });
+    const made = await post({ cmd: 'apply', ops: [
+      node({ id: 'long', x: 5000, w: 1440, layout: 'col', sizeH: 'hug', fill: '#ffffff' }),
+      node({ id: 'bar9', parent: 'long', w: 1440, h: 60, fill: '#dddddd', motion: 'scroll pin' }), node({ id: 'out', parent: 'bar9', w: 90, h: 40, motion: 'click visit https://example.com/a?b=1' }),
+      node({ id: 'scene', parent: 'long', w: 1440, h: 3000 }), node({ id: 'stage', parent: 'scene', w: 1440, h: 900, fill: '#000000', motion: 'scroll pin' }),
+      node({ id: 'day', parent: 'stage', w: 1440, h: 900, fill: '#ff0000', motion: 'scroll appear 20-60%' }),
+      node({ id: 'words', parent: 'long', type: 'text', text: 'Una frase que se enciende', fontSize: 60, motion: 'scroll words' }),
+      node({ id: 'end', parent: 'long', w: 1440, h: 1200, fill: '#00ff00' }),
+    ] });
+    assert.ok(made.ok, made.error?.message);
+    await send('Page.navigate', { url: `${app.url}/play?screen=long` }); await until("document.documentElement.classList.contains('ready') && document.querySelector('[data-key=long]')");
+    const part = at => js(`(async () => { const s = [...document.querySelectorAll('[data-do]')].find(e => e.dataset.do.includes('appear')), stage = s.parentElement, scene = stage.closest('.rail').parentElement, top = scene.getBoundingClientRect().top + scrollY; scrollTo({ top: top + (scene.offsetHeight * (parseFloat(scene.closest('.screen').style.zoom) || 1) - innerHeight) * ${at}, behavior: 'instant' }); await new Promise(r => setTimeout(r, 120)); return [Math.round(stage.getBoundingClientRect().top), Number(Number(s.style.opacity).toFixed(1))]; })()`);
+    assert.equal(await js("(() => { const s = [...document.querySelectorAll('[data-do]')].find(e => e.dataset.do.includes('appear')); return s.parentElement.offsetHeight - s.offsetHeight; })()"), 0);
+    assert.deepEqual([await part(0.1), await part(0.4), await part(0.9)], [[0, 0], [0, 0.5], [0, 1]]); await shot('scene');
+    const lit = at => js(`(async () => { const w = [...document.querySelectorAll('.word')]; w[0].scrollIntoView({ block: '${at}', behavior: 'instant' }); await new Promise(r => setTimeout(r, 120)); return [w.length, w.filter(e => Number(e.style.opacity) > 0.9).length]; })()`);
+    assert.deepEqual([await lit('end'), await lit('start')], [[5, 0], [5, 5]]);
+  });
+  await step('a link opens the page in another tab, which cannot reach this one', async () => {
+    await send('Target.setDiscoverTargets', { discover: true }); await js("scrollTo({ top: 0, behavior: 'instant' })");
+    await click(does('visit'));
+    for (let i = 0, t; ; i++) {
+      t = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(x => x.type === 'page' && x.id !== target.id);
+      if (t) { await fetch(`http://127.0.0.1:${port}/json/close/${t.id}`); await send('Page.bringToFront'); await send('Emulation.setFocusEmulationEnabled', { enabled: true }); break; }
+      assert.ok(i < 60, 'nothing opened'); await sleep(50);
+    }
+  });
   await step('the panel adds a rule and changes it, and the dialog plays it', async () => {
     await send('Page.navigate', { url: app.url }); await sleep(400);
     await until("document.body.dataset.status === 'online' && document.querySelector('#state')?.hidden");
@@ -121,6 +148,9 @@ try {
     await js("(() => { const i = document.querySelector('[data-k=motion-0-ms]'); i.focus(); i.value = '250'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); })()"); await until(`${motion} === 'click go prices left 250ms'`);
     await js("document.querySelector('[data-k=motion-add]').click()"); await option('Al pasar el mouse'); await until(`${motion} === 'click go prices left 250ms, hover lift'`);
     await js("document.querySelector('.move').scrollIntoView()"); await shot('panel');
+    await js("S.select(['out'])"); await until("document.querySelector('[data-k=motion-0-url]')");
+    await js("(() => { const i = document.querySelector('[data-k=motion-0-url]'); i.focus(); i.value = 'https://example.org/otra'; i.blur(); })()"); await until("S.doc().tree.byId.get('out').motion === 'click visit https://example.org/otra'");
+    await js("S.select(['menu'])"); await until("document.querySelector('[data-k=motion-0-ms]')");
     await js("document.querySelector('#play').click()"); await until("document.querySelector('dialog.play iframe')"); await sleep(900); await shot('dialog');
     await js("document.querySelector('dialog.play [aria-label=Cerrar]').click()"); await until("!document.querySelector('dialog.play')");
     await js("S.select(['home'])"); await js("document.querySelector('#export').click()"); await until("document.querySelector('dialog.export iframe')?.srcdoc.includes('data-do=')");

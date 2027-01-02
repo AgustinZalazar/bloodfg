@@ -5,6 +5,7 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import { installedBrowser } from './render.mjs';
 
+const OWN = 'http://bloodfg.invalid/'; // never resolves
 const W = 1440, H = 900, SHOTS = 7, SCALE = 0.7, LOAD_MS = 12_000, TOTAL_MS = 50_000;
 
 /** Problems the AI can read. */
@@ -59,7 +60,16 @@ const FACTS = `(() => {
  */
 export async function lookAt(url, connect = installedBrowser, reach = publicHost) {
   if (!await reach(new URL(url).hostname)) throw new SiteError('That site could not be found on the public internet.');
-  const link = await connect(true);
+  return film(await connect(true), url, reach);
+}
+
+/** A design that is played, seen along its scroll. Nothing reaches the network. @param {string} html @param {string} policy @param {(network?: boolean) => Promise<import('./render.mjs').Link>} [connect] */
+export async function watch(html, policy, connect = installedBrowser) {
+  return film(await connect(false), OWN, async () => false, { html, policy });
+}
+
+/** @param {import('./render.mjs').Link} link @param {string} url @param {(host: string) => Promise<boolean>} reach @param {{ html: string, policy: string }} [own] the page itself, instead of asking for it */
+async function film(link, url, reach, own) {
   /** @type {Map<number, { ok: (r: any) => void, bad: (e: Error) => void }>} */ const waiting = new Map();
   /** @type {Map<string, Promise<boolean>>} */ const hosts = new Map();
   let id = 0, session = '', loaded = () => {}, gone = '';
@@ -73,6 +83,7 @@ export async function lookAt(url, connect = installedBrowser, reach = publicHost
   const quiet = (/** @type {Promise<any>} */ p) => { p.catch(() => {}); };
   /** @param {any} p */
   const request = async p => {
+    if (own && p.request.url === OWN) return quiet(send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200, body: Buffer.from(own.html).toString('base64'), responseHeaders: [{ name: 'content-type', value: 'text/html; charset=utf-8' }, { name: 'content-security-policy', value: own.policy }] }));
     const u = new URL(p.request.url), web = /^https?:$/.test(u.protocol);
     if (web && !hosts.has(u.hostname)) hosts.set(u.hostname, reach(u.hostname));
     const fine = web ? await hosts.get(u.hostname) : /^(data|blob):$/.test(u.protocol);
@@ -104,6 +115,7 @@ export async function lookAt(url, connect = installedBrowser, reach = publicHost
     if (errorText) throw new SiteError(`The page did not open (${String(errorText).slice(0, 80)}).`);
     await Promise.race([load, wait(LOAD_MS)]);
     await wait(1500);
+    if (own) await wait(700);
     const facts = await run(FACTS);
     if (!facts) throw new SiteError('The page did not open.');
     const alive = facts.media.canvases + facts.media.videos > 0; // what it draws by itself takes longer to appear
@@ -111,7 +123,7 @@ export async function lookAt(url, connect = installedBrowser, reach = publicHost
     const far = Math.max(0, facts.height - H), count = Math.min(SHOTS, 1 + Math.ceil(far / (H * 0.8))), pictures = [];
     for (let i = 0; i < count; i++) {
       const y = count > 1 ? Math.round(far * i / (count - 1)) : 0;
-      if (i) { await run(`window.scrollTo(0, ${y})`); await wait(alive ? 1500 : 800); } // what enters with the scroll needs a moment
+      if (i) { await run(`window.scrollTo(0, ${y})`); await wait(alive || own ? 1500 : 800); } // what enters with the scroll needs a moment
       pictures.push({ y, jpeg: (await send('Page.captureScreenshot', { format: 'jpeg', quality: 72, clip: { x: 0, y: await run('scrollY') ?? y, width: W, height: H, scale: SCALE } })).data });
     }
     return { ...facts, pictures };

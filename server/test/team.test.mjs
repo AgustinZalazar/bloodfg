@@ -66,7 +66,7 @@ test('what cannot be shared says why, and changes nothing', async t => {
   const { app, c } = await setup(t), two = [{ name: 'A', task: 'a' }, { name: 'B', task: 'b' }];
   const say = async (tasks, more) => { const r = await share(c, tasks, more); await c.ended(r.run); assert.deepEqual(app.work.use(app.project).drafts.agents(r.draft), []); return of(c, r.draft).filter(e => e.k === 'text').at(-1).text; };
   const said = await Promise.all([say(two, { alone: true }), say([two[0]]), say([two[0], { name: 'B', screen: 'zz', task: 'b' }]), say([{ task: 'b' }, two[0]])]);
-  [/done by you alone/, /not worth sharing/, /no top-level frame "zz"/, /give it a "name"/].forEach((re, i) => assert.match(said[i], re));
+  [/done by you alone/, /not worth sharing/, /no screen or section "zz"/, /give it a "name"/].forEach((re, i) => assert.match(said[i], re));
   assert.match(await say([{ agent: 'a9', task: 'b' }]), /no agent "a9"/);
   const { token } = await session(app), r = await fetch(`${app.url}/api/share`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ tasks: two }) });
   assert.match((await r.json()).error.message, /no request to share/);

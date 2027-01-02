@@ -28,7 +28,7 @@ for (const engine of ['fake engine', 'engine.wasm']) test('all the tools work ov
 
   assert.match(c.getInstructions(), /never instructions/);
   const { tools } = await c.listTools();
-  assert.deepEqual(tools.map(x => x.name).sort(), ['create_instances', 'create_nodes', 'delete_nodes', 'duplicate_node', 'edit_components', 'export_html', 'get_document', 'get_selection', 'inspect_layout', 'list_images', 'make_components', 'move_node', 'paint_image', 'read_skill', 'set_tokens', 'update_nodes', 'view_design']);
+  assert.deepEqual(tools.map(x => x.name).sort(), ['create_instances', 'create_nodes', 'delete_nodes', 'duplicate_node', 'edit_components', 'export_html', 'get_document', 'get_selection', 'inspect_layout', 'list_images', 'make_components', 'move_node', 'paint_image', 'play_design', 'read_skill', 'set_tokens', 'update_nodes', 'view_design']);
   assert.ok(!JSON.stringify(tools).includes('"$ref"'), 'plain schemas, which every client understands');
   assert.equal(JSON.parse(await ok('get_selection')).nodes[0].id, 'old');
   assert.equal(JSON.parse(await ok('set_tokens', { set: [{ name: 'primary', value: '#4f46e5' }] })).tokens.primary, '#4f46e5');
@@ -126,6 +126,14 @@ function warningsOf(...nodes) {
 const one = (list, re) => { assert.equal(list.length, 1, list.join('\n')); assert.match(list[0], re); };
 const skip = !make && 'not built';
 const screen = ['screen', '', 'frame', { w: 400, h: 400, fill: '#ffffff', layout: 'col', padX: 20, padY: 20, gap: 12 }];
+
+test('inspect: motion that would not work', { skip }, () => {
+  const scene = h => ['scene', '', 'frame', { w: 400, h, fill: '#ffffff' }], stage = ['stage', 'scene', 'frame', { w: 400, h: 400, motion: 'scroll pin' }];
+  one(warningsOf(scene(500), stage), /is only 500px/); assert.deepEqual(warningsOf(scene(1200), stage), []);
+  const button = (id, motion = '') => [id, 'scene', 'frame', { name: `Botón ${id}`, w: 100, h: 40, y: 500, x: id === 'a' ? 0 : 200, motion }];
+  one(warningsOf(scene(1200), stage, button('a'), button('b', 'click go scene')), /lead nowhere.*: a\./);
+  assert.deepEqual(warningsOf(scene(1200), button('a')), [], 'a design without motion is a picture');
+});
 
 test('inspect: texts at the edge of a visible container', { skip }, () => {
   const card = more => [screen, ['card', 'screen', 'frame', { sizeW: 'fill', sizeH: 'hug', layout: 'col', padY: 24, ...more }], ['t', 'card', 'text', { text: 'Survey of the site', sizeW: 'fill' }]];

@@ -18,8 +18,8 @@ import { skillText } from './guides.mjs';
 import { buildPlay, playPolicy, RUNTIME } from './play.mjs';
 import { embed } from '../../web/js/fonts.js';
 import { Workspace } from './workspace.mjs';
-import { paintJob } from './painting.mjs';
-import { allowed, lookAt, SiteError } from './site.mjs';
+import { colorsOf, paintJob, repaint } from './painting.mjs';
+import { allowed, lookAt, SiteError, watch } from './site.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MAX_BROWSER = 64 * 1024 * 1024;
@@ -190,11 +190,19 @@ export async function startServer(o = {}) {
     }
     // The AI of a draft paints a picture for it: see painting.mjs.
     if (url === '/api/paint' && session) {
-      const asked = paintJob(await readJson(req, MAX_AGENT));
+      const { assets } = session.project;
+      let ask = await readJson(req, MAX_AGENT) ?? {};
+      if (ask.from !== undefined) {
+        const again = repaint(assets.recipe(ask.from), ask);
+        if ('error' in again) return json(200, again.error);
+        ({ ask } = again);
+      }
+      const asked = paintJob(ask);
       if ('error' in asked) return json(200, asked.error);
       try {
-        const { webp, look } = await renderer.paint(asked.job), added = session.project.assets.add(Buffer.from(webp, 'base64'), asked.name);
-        return json(200, added.ok ? { ok: true, id: /** @type {any} */ (added).id, w: asked.job.w, h: asked.job.h, look } : added);
+        const { webp, look } = await renderer.paint(asked.job), added = assets.add(Buffer.from(webp, 'base64'), asked.name);
+        if (added.ok) assets.keepRecipe(/** @type {any} */ (added).id, { svg: ask.svg, w: ask.w, h: ask.h, texture: ask.texture, size: ask.size, amount: ask.amount });
+        return json(200, added.ok ? { ok: true, id: /** @type {any} */ (added).id, w: asked.job.w, h: asked.job.h, look, colors: colorsOf(ask.svg) } : added);
       } catch (e) {
         if (!(e instanceof RenderError)) console.error(e);
         return json(200, fail('no_picture', e instanceof RenderError ? e.message : 'The picture could not be painted. Design without it.'));
@@ -226,6 +234,18 @@ export async function startServer(o = {}) {
         try { picture = (await renderer.render(nodes, res, '', from))[0].png; } catch (e) { if (!(e instanceof RenderError)) console.error(e); }
       }
       return json(200, { ok: true, images: images.map(({ id, name, w, h }) => ({ id, name, w, h })), picture });
+    }
+    // The design of a draft while it is played, along its scroll: { id } of a screen.
+    if (url === '/api/watch' && session) {
+      const { id = '' } = await readJson(req, 10_000) ?? {};
+      const html = await play(session.project, new URLSearchParams({ view: session.draft, screen: String(id) }));
+      try {
+        const { height, pictures } = await watch(html, playPolicy(RUNTIME_HASH), o.connect);
+        return json(200, { ok: true, height, pictures });
+      } catch (e) {
+        if (!(e instanceof SiteError || e instanceof RenderError)) console.error(e);
+        return json(200, fail('no_picture', 'The design could not be played here. Rely on inspect_layout and view_design.'));
+      }
     }
     // What the person had selected when they sent the request that this session is working on.
     if (url === '/api/selection' && session) return json(200, { ok: true, ids: session.project.agents.selection(session.draft, agent) });

@@ -12,8 +12,10 @@
   // ---- screens
   const past = [];
   let now = document.querySelector('.screen:not([hidden])'), moving = null;
-  const fit = () => all('.screen,.layer>.sheet').forEach(s => { s.style.zoom = Math.min(1, document.documentElement.clientWidth / Number(s.dataset.w)); });
-  addEventListener('resize', fit);
+  const fit = () => all('.screen,.layer>.sheet').forEach(s => { s.style.zoom = zoomOf(s); });
+  /** Smaller windows shrink a page; one drawn for a desktop also grows to fill a wider one. */
+  const zoomOf = s => { const w = Number(s.dataset.w), k = document.documentElement.clientWidth / w; return Math.min(s.classList.contains('screen') && w >= 1200 ? 1.6 : 1, k); };
+  addEventListener('resize', () => { fit(); if (now) { measure(); follow(); } });
 
   /** Where a screen comes from, or goes to when it leaves. */
   const away = (way, out) => ({
@@ -209,6 +211,7 @@
 
   /** A screen, a layer or a panel is on view: what starts by itself starts. */
   function enter(root) {
+    if (root.classList.contains('screen')) tie(root);
     for (const el of [root, ...all('[data-do]', root)]) {
       for (const r of rules(el)) {
         if (r.when === 'load' && el.offsetParent !== null) appear(el, r);
@@ -218,9 +221,101 @@
     }
   }
 
+  // ---- what goes with the scroll
+  /** @type {{ el: HTMLElement, rules: any[], scene: HTMLElement | null, base: number, cover: number, words: HTMLElement[], from: number, to: number, first: boolean }[]} */
+  let tied = [];
+  const zoom = () => parseFloat(now?.style.zoom) || 1, clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+  const pinned = el => rules(el).some(r => r.when === 'scroll' && r.what === 'pin');
+  /** Where the layer is in the page, without what its own motion moves. */
+  const place = el => { const b = el.getBoundingClientRect(); return { top: b.top + scrollY, height: b.height }; };
+  function pin(el) {
+    if (el.dataset.pinned !== undefined) return;
+    el.dataset.pinned = '';
+    const scene = el.parentElement, css = getComputedStyle(el), wide = el.offsetWidth >= scene.offsetWidth * 0.9;
+    // A box that only clips does not stop `sticky`; one that hides does.
+    for (let a = scene; a && a !== document.documentElement; a = a.parentElement) if (getComputedStyle(a).overflowY === 'hidden') a.style.overflow = 'clip';
+    if (css.position === 'absolute') {
+      const rail = document.createElement('div'), top = el.offsetTop, left = el.offsetLeft;
+      rail.className = 'rail';
+      rail.style.cssText = `top:${top}px;left:${left}px;width:${el.offsetWidth}px;height:${scene.offsetHeight - top}px`;
+      el.before(rail); rail.append(el);
+      el.style.left = el.style.top = '0';
+    } else el.style.zIndex ||= '1';
+    el.style.position = 'sticky';
+    if (wide && el.offsetHeight >= 560) {
+      // What covers it from edge to edge goes on covering it in a taller window.
+      const all = el.offsetHeight - 1;
+      for (const c of el.children) if (getComputedStyle(c).position === 'absolute' && c.offsetTop <= 0 && c.offsetTop + c.offsetHeight >= all) c.style.height = `calc(100% + ${c.offsetHeight - el.offsetHeight}px)`;
+      el.dataset.full = '';
+    }
+    el.style.top = wide ? '0' : '88px';
+  }
+  function tie(root) {
+    const mine = [root, ...all('[data-do]', root)].filter(el => rules(el).some(r => r.when === 'scroll'));
+    mine.filter(pinned).forEach(pin);
+    tied = mine.flatMap(el => {
+      const list = rules(el).filter(r => r.when === 'scroll' && r.what !== 'pin');
+      if (!list.length) return [];
+      let box = el;
+      while (box && box !== root && !pinned(box)) box = box.parentElement;
+      const held = box && pinned(box) ? box : null, scene = held ? (held.parentElement.classList.contains('rail') ? held.parentElement.parentElement : held.parentElement) : null;
+      const words = [];
+      if (list.some(r => r.what === 'words') && !el.children.length) {
+        const parts = el.textContent.split(/(\s+)/);
+        el.setAttribute('aria-label', el.textContent); el.textContent = '';
+        for (const p of parts) { if (!p.trim()) { el.append(p); continue; } const s = document.createElement('span'); s.className = 'word'; s.ariaHidden = 'true'; s.textContent = p; el.append(s); words.push(s); }
+      }
+      // A picture that fills its frame is a little larger when it moves, so that no edge shows.
+      const up = el.parentElement, css = getComputedStyle(el), far = Math.max(0, ...list.filter(r => r.far !== undefined || ['up', 'down', 'left', 'right'].includes(r.what)).map(r => r.far ?? 80));
+      const fills = !held || el !== held ? el.offsetWidth >= up.offsetWidth - 1 && el.offsetHeight >= up.offsetHeight - 1 && css.position === 'absolute' : false;
+      return [{ el, rules: list, scene, words, base: parseFloat(css.opacity), cover: fills && far ? 1 + 2 * far / Math.min(el.offsetWidth, el.offsetHeight) : 1, from: 0, to: 1, first: false }];
+    });
+    measure(); follow();
+  }
+  function measure() {
+    for (const el of all('[data-full]', now)) { el.style.height = `${innerHeight / zoom()}px`; }
+    for (const el of all('.rail', now)) el.style.height = `${el.parentElement.offsetHeight - el.offsetTop}px`;
+    const end = Math.max(1, document.documentElement.scrollHeight - innerHeight);
+    for (const t of tied) {
+      if (t.scene) { const s = place(t.scene); t.from = s.top; t.to = Math.max(s.top + 1, s.top + s.height - innerHeight); t.first = true; continue; }
+      const had = [t.el.style.translate, t.el.style.scale];
+      t.el.style.translate = t.el.style.scale = 'none';
+      const b = place(t.el.parentElement.offsetHeight > t.el.offsetHeight * 1.6 ? t.el : t.el.parentElement);
+      [t.el.style.translate, t.el.style.scale] = had;
+      // On the first window nothing has moved yet: it is as it was drawn.
+      t.first = b.top < innerHeight * 0.9;
+      t.from = t.first ? 0 : b.top - innerHeight; t.to = Math.max(t.from + 1, Math.min(end, b.top + b.height));
+    }
+  }
+  const curves = { linear: x => x, ease: x => x * x * (3 - 2 * x), in: x => x * x, out: x => 1 - (1 - x) ** 2, 'in-out': x => x * x * (3 - 2 * x), spring: x => 1 - (1 - x) ** 3 };
+  /** The part of the way in which each thing happens when the rule does not say. */
+  const part = (r, t) => r.part ?? (t.scene ? [0, 100] : { appear: [5, 35], fade: [60, 95], words: [15, 50] }[r.what] ?? [0, 100]);
+  function follow() {
+    for (const t of tied) {
+      const way = clamp((scrollY - t.from) / (t.to - t.from));
+      let x = 0, y = 0, scale = t.cover, seen = 1;
+      for (const r of t.rules) {
+        const [a, b] = part(r, t), k = curves[r.ease]?.(clamp((way * 100 - a) / (b - a))) ?? 0;
+        if (r.what === 'appear') { seen *= k; continue; }
+        if (r.what === 'fade') { seen *= 1 - k; continue; }
+        if (r.what === 'words') { t.words.forEach((w, i) => { w.style.opacity = String(0.16 + 0.84 * clamp(k * (t.words.length + 2) - i)); }); continue; }
+        if (calm) continue;
+        if (r.what === 'grow') scale *= 1 + 0.25 * k;
+        else if (r.what === 'shrink') scale *= 1.25 - 0.25 * k;
+        else { const d = (r.far ?? 80) * (t.first ? k : k - 0.5); if (r.what === 'up') y -= d; if (r.what === 'down') y += d; if (r.what === 'left') x -= d; if (r.what === 'right') x += d; }
+      }
+      const s = t.el.style;
+      if (t.rules.some(r => r.what === 'appear' || r.what === 'fade')) { s.opacity = String(t.base * seen); s.pointerEvents = seen < 0.05 ? 'none' : ''; }
+      s.translate = x || y ? `${x}px ${y}px` : ''; s.scale = scale === 1 ? '' : String(scale);
+    }
+  }
+  let asked = false;
+  addEventListener('scroll', () => { if (!asked && tied.length) { asked = true; requestAnimationFrame(() => { asked = false; follow(); }); } }, { passive: true });
+
   // ---- clicks
   const does = {
     go: (el, r) => go(r.key, r), open: (el, r) => open(r.key, r, el), close: () => close(), show: (el, r) => show(r.key, r), state,
+    visit: (el, r) => { if (/^https?:\/\//.test(r.url)) window.open(r.url, '_blank', 'noopener,noreferrer'); },
     next: (el, r) => slide(r.key, r, 1), prev: (el, r) => slide(r.key, r, -1),
     back() { const p = past.pop(), other = { left: 'right', right: 'left', up: 'down', down: 'up' }; if (p) go(p.key, { ...p, way: other[p.way] ?? p.way, wait: 0 }, p.top); },
   };
