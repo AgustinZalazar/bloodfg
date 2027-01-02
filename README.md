@@ -36,7 +36,7 @@ Los borradores y lo hablado con la IA se guardan y siguen ahí al volver a abrir
 
 ## Movimiento
 
-En las propiedades de una capa, «Movimiento» dice qué hace: ir a otra pantalla, abrir un menú, cambiar de variante al pasar el mouse, aparecer al bajar, contar, moverse sin parar, abrir un enlace. **Con el scroll** una escena puede quedarse fija mientras la página pasa, y lo que tiene adentro se mueve, aparece o cambia; un texto puede encenderse palabra por palabra. También puedes pedírselo a la IA. «Reproducir» (P) muestra el diseño funcionando, y al exportar una pantalla con movimiento el HTML se mueve igual.
+En las propiedades de una capa, «Movimiento» dice qué hace: ir a otra pantalla, abrir un menú, cambiar de variante al pasar el mouse, aparecer al bajar, contar, moverse sin parar, abrir un enlace. **Con el scroll** una escena puede quedarse fija mientras la página pasa, y lo que tiene adentro se mueve, aparece o cambia; un texto puede encenderse palabra por palabra. Las capas también pueden mecerse, ir y venir despacio o seguir al mouse, para que una ilustración tenga vida. También puedes pedírselo a la IA. «Reproducir» (P) muestra el diseño funcionando, y al exportar una pantalla con movimiento el HTML se mueve igual.
 
 ## IAs
 
